@@ -55,4 +55,10 @@ verifier(P.lire_liste("https://x/list/nyse-stocks/", S()) == "<html>ok</html>" a
 cib = [f"F{i}.PA" for i in range(30)] + [f"U{i}" for i in range(100)] + ["X.AX"]
 fa = P.places_faibles(cib, {f"U{i}" for i in range(95)} | {f"F{i}.PA" for i in range(10)})
 verifier(fa == [(".PA", 10 / 30)], f"Paris cotee a 33 % : nommee, US 95 % et petite place ignorees ({fa})")
+# 02/12/2026 — listes US lues seulement si la pre-cotation du serveur a manque
+us = [f"U{i}" for i in range(100)]
+verifier(not P.lire_listes_us(us, us[:95]), "pre-cotation a 95 % : listes US de StockAnalysis epargnees")
+verifier(P.lire_listes_us(us, us[:50]), "pre-cotation a 50 % : listes US relues")
+verifier(P.lire_listes_us(us, []), "pre-cotation absente : listes US relues")
+verifier(not P.lire_listes_us([], []), "aucune cible americaine : rien a lire")
 print(f"\n{ok} reussis")
