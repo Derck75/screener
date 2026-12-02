@@ -378,7 +378,28 @@ def places_faibles(cibles, cotees, mini=20, seuil=0.7):
     return sorted((p, ok / n) for p, (n, ok) in par.items() if n >= mini and ok / n < seuil)
 
 
-def cours_depuis_listes(s):
+# 02/12/2026 — LES LISTES AMERICAINES DE STOCKANALYSIS NE SONT PLUS LUES QUAND
+# LA PRE-COTATION DU SERVEUR A DEJA COTE LES ETATS-UNIS. Depuis le 10/11 elles
+# rendent entre 0 et 100 % de leurs cours selon les jours (« nyse-stocks :
+# 4 pages, 0 cours » le 01/12), alors que l'API Nasdaq, appelee depuis
+# Cloudflare a 15 h 27 UTC, cote 2 726 americaines sur 2 760 chaque jour.
+# Douze pages et leurs reprises pour un doublon degrade : c'est autant de
+# requetes en moins chez StockAnalysis, qui reste la SEULE source directe des
+# 3 250 cours internationaux — on menage la source dont on depend vraiment.
+# Sous 90 % de couverture du jour (pre-cotation tombee), les listes US
+# reviennent automatiquement.
+SEUIL_PRECOTE_US = 0.90
+
+
+def lire_listes_us(cibles_us, frais_us, seuil=SEUIL_PRECOTE_US):
+    """True s'il faut lire les listes US de StockAnalysis : la pre-cotation du
+    jour couvre moins de `seuil` des cibles americaines."""
+    if not cibles_us:
+        return False
+    return len(set(frais_us) & set(cibles_us)) / len(cibles_us) < seuil
+
+
+def cours_depuis_listes(s, avec_us=True):
     """Rend {ticker: (cours, capitalisation)} pour tout le panel americain.
 
     CE QUE CETTE VOIE NE DONNE PAS : l'historique mensuel, donc le multiple
@@ -391,7 +412,7 @@ def cours_depuis_listes(s):
     """
     out = {}
     LISTES_KO.clear()
-    for chemin, suffixe in [(c, "") for c in LISTES_US] + LISTES_INTL:
+    for chemin, suffixe in ([(c, "") for c in LISTES_US] if avec_us else []) + LISTES_INTL:
         pages = pages_liste(chemin, s)
         if not pages:
             LISTES_KO.append((chemin, suffixe))
@@ -492,7 +513,7 @@ def main():
               f"{_b.count(chr(10).encode()) + 1} lignes")
     except OSError:
         print("empreinte indisponible")
-    print(f"incr6_prix v15 (cours seuls) — Run {RUN_TS}"
+    print(f"incr6_prix v16 (cours seuls) — Run {RUN_TS}"
           + (f" — tranche {a.tranche}/{a.nb_tranches}" if a.tranche else ""))
 
     migrer("metriques", {"maj_cours": "TEXT"})
@@ -532,10 +553,26 @@ def main():
 
     # ---- cotations, depuis les listes ---------------------------------------
     s.phase("cotations")
-    table = cours_depuis_listes(s)
-    sa_us = {k: v for k, v in table.items() if "." not in k}
-    nq = cours_nasdaq(s)
+    jour0 = time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime())
     cibles_us = [t for t in cibles if "." not in t]
+    frais_us = []
+    for i in range(0, len(cibles_us), 90):
+        lot = cibles_us[i:i + 90]
+        frais_us += [l["ticker"] for l in d1(
+            "SELECT ticker FROM metriques WHERE ticker IN (" + ", ".join("?" * len(lot))
+            + ") AND maj_cours >= ?", lot + [jour0])[0]["results"]]
+    avec_us = lire_listes_us(cibles_us, frais_us)
+    couv_pre = len(frais_us) / max(1, len(cibles_us))
+    SOURCES["precote_us"] = round(couv_pre, 3)
+    if not avec_us:
+        print(f"  listes US non lues : pre-cotation du serveur {couv_pre:.0%} des americaines")
+        s.compte("listes_us_epargnees")
+    table = cours_depuis_listes(s, avec_us)
+    sa_us = {k: v for k, v in table.items() if "." not in k}
+    # 02/12/2026 — L'API Nasdaq refuse GitHub (403) a chaque passage depuis le
+    # 11/11 ; le serveur l'appelle depuis Cloudflare (pre-cotation). L'appel
+    # d'ici n'est plus tente que sur demande (NASDAQ_GITHUB=1).
+    nq = cours_nasdaq(s) if os.environ.get("NASDAQ_GITHUB") == "1" else {}
     couv_nq = sum(1 for t in cibles_us if t.upper() in nq) / max(1, len(cibles_us))
     n_com, ecart_med, part_ecart = recouper(nq, sa_us)
     # 27/10/2026 — LA REFERENCE EST LA VEILLE, PAS STOCKANALYSIS. StockAnalysis
@@ -569,6 +606,8 @@ def main():
         print(f"  Nasdaq primaire : couverture americaine {couv_nq:.0%}, ecart median "
               f"{0 if ecart_v is None else ecart_v:.2%} avec la veille ({n_v}), "
               f"{0 if ecart_med is None else ecart_med:.2%} avec StockAnalysis ({n_com})")
+    elif not nq:
+        SOURCES["nasdaq"] = "serveur"   # cote par la pre-cotation Cloudflare
     else:
         s.erreur("nasdaq_ecarte", f"couverture {couv_nq:.0%}, ecart median {ref} (veille {ecart_v}, StockAnalysis {ecart_med})")
         SOURCES["nasdaq_ecarte"] = True
@@ -583,7 +622,8 @@ def main():
     # adresses GitHub (429 immediat) ; sans lui, chaque manquant coutait trente
     # secondes de reprises, et l'etendue des cibles a toutes les non-exclues
     # aurait porte le passage a plusieurs heures.
-    manquants = [t for t in cibles if t not in table]
+    frais_set = set(frais_us)
+    manquants = [t for t in cibles if t not in table and t not in frais_set]
     if manquants:
         print(f"  repli par ticker sur {len(manquants)} manquant(s)")
         rattrapes = echecs_suite = 0
@@ -636,7 +676,6 @@ def main():
     # les machines de GitHub ; le serveur (Cloudflare) cote les americaines a
     # 15 h 27 UTC, avant cette chaine. Un cours ecrit aujourd'hui par lui est
     # un cours du jour : il compte dans la couverture, il n'est pas une panne.
-    jour0 = time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime())
     frais = []
     for i in range(0, len(perimes), 90):
         lot = perimes[i:i + 90]
@@ -651,6 +690,15 @@ def main():
         cours_canari = CANARI_COURS_MIN + 1   # le temoin n'est pas dans cette tranche
     if (cours_canari is None or cours_canari < CANARI_COURS_MIN) and CANARI_TICKER in frais:
         cours_canari = CANARI_COURS_MIN + 1   # cours du jour servi par le serveur
+    # 02/12/2026 — passage parti AVANT la pre-cotation du jour (schedule GitHub
+    # en retard : 06 h 55 le 01/12) : le cours du temoin ecrit par la
+    # pre-cotation de la veille, de moins de 26 h, prouve que la chaine vit.
+    if (cours_canari is None or cours_canari < CANARI_COURS_MIN) and CANARI_TICKER in cibles:
+        veille_t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 26 * 3600))
+        r = d1("SELECT cours FROM metriques WHERE ticker = ? AND maj_cours >= ?", [CANARI_TICKER, veille_t])[0]["results"]
+        if r and (r[0].get("cours") or 0) >= CANARI_COURS_MIN:
+            cours_canari = r[0]["cours"]
+            s.compte("canari_veille")
     if cours_canari is None or cours_canari < CANARI_COURS_MIN or \
        len(maj) + len(frais) < 0.35 * len(cibles):
         msg = (f"canari rouge : {CANARI_TICKER} = {cours_canari}, "
