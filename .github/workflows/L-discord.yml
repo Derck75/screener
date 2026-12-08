@@ -50,7 +50,10 @@ jobs:
           if [ "$MODE" = "amorcage" ] || [ "$MODE" = "rattrapage" ]; then
             echo "faire=true" >> "$GITHUB_OUTPUT"   # geste manuel delibere : jamais garde
           elif [ "$EXCEPTION" = "true" ]; then
-            python3 src/garde.py --etape incr10_discord_exception --heures 12
+            # 20 h, pas 12 : le filet de 17 h part avec 12 h 30 de retard (08/12, 05:35 apres
+            # l'envoi du worker a 17:01) et passait une fenetre de 12 h. Un envoi du worker
+            # n'est jamais garde ; seul le filet saute.
+            python3 src/garde.py --etape incr10_discord_exception --heures 20
           else
             python3 src/garde.py --etape incr10_discord --heures 72
           fi
