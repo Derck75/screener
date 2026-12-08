@@ -9,11 +9,11 @@
    Aucune de ces fonctions n'appelle fetch, KV, env ni await (verifie a la
    generation).
 
-   Source : worker.js — worker w324 — empreinte 65318ea93a3f
+   Source : worker.js — worker w325 — empreinte bfafc29004a6
    29 declarations, dont 21 exportees.
    ════════════════════════════════════════════════════════════════════════ */
 
-export const NOYAU_SOURCE = {"worker":"w324","empreinte":"65318ea93a3f"};
+export const NOYAU_SOURCE = {"worker":"w325","empreinte":"bfafc29004a6"};
 
 const TERMINAL_G = 0.025;
 
@@ -1144,7 +1144,7 @@ const EPV_MIN_EXERCICES = 5;
 
 const EPV_FENETRE = 5;
 
-const EPV_METHODE = "w324-marge5";
+const EPV_METHODE = "w325-marge5";
 
 function ancrageEPV(der, px) {
   const o = { ko: null };
@@ -1177,13 +1177,21 @@ function ancrageEPV(der, px) {
   const ebitN = margeN * caRef;
   const t5 = taux.slice(-EPV_FENETRE).map(x => x.t);
   const tImp = t5.length >= 3 ? med(t5) : taux.length >= 3 ? med(taux.map(x => x.t)) : 0.25;
-  const actions = Number.isFinite(l.actions) && l.actions > 0 ? l.actions : null;
-  if (!actions) return { ko: "nombre d'actions indisponible sur le dernier exercice" };
-  let dn = Number.isFinite(l.dn) ? l.dn : 0, flottant = null;
-  if (l.flottantSource === "saisi" && Number.isFinite(l.flottant) && l.flottant > 0 && Number.isFinite(l.dette) && Number.isFinite(l.dn)) {
-    const tresor = l.dette - l.dn;
-    if (tresor > 0) { dn = l.dette - Math.max(0, tresor - l.flottant); flottant = l.flottant; }
+  /* w325 — BILAN DU DERNIER EXERCICE QUI EN PORTE UN. Un exercice tout juste
+     ingéré peut arriver avec son compte de résultat avant son bilan (Visa,
+     exercice 2026 : chiffre d'affaires et EBIT, ni actions ni trésorerie) :
+     la brique se refusait, ou retenait une dette nette nulle sans le dire.
+     Actions, dette et trésorerie se lisent donc ensemble sur le même
+     exercice — le dernier, à défaut le précédent — et l'écart est publié. */
+  const lb = [dern, ans[ans.length - 2]].filter(a => a !== undefined).map(a => ({ a, x: der.lignes[a] || {} })).find(o2 => Number.isFinite(o2.x.actions) && o2.x.actions > 0);
+  if (!lb) return { ko: "nombre d'actions indisponible sur les deux derniers exercices" };
+  const lB = lb.x, actions = lB.actions;
+  let dn = Number.isFinite(lB.dn) ? lB.dn : 0, flottant = null;
+  if (lB.flottantSource === "saisi" && Number.isFinite(lB.flottant) && lB.flottant > 0 && Number.isFinite(lB.dette) && Number.isFinite(lB.dn)) {
+    const tresor = lB.dette - lB.dn;
+    if (tresor > 0) { dn = lB.dette - Math.max(0, tresor - lB.flottant); flottant = lB.flottant; }
   }
+  o.exerciceBilan = lb.a; o.detteNetteLue = Number.isFinite(lB.dn);
   const vEnt = (ebitN * (1 - tImp)) / EPV_TAUX_OBSTACLE;
   const vAct = (vEnt - dn) / actions;
   if (!Number.isFinite(vAct) || vAct <= 0) return { ko: "dette nette supérieure au pouvoir bénéficiaire capitalisé — aucune valeur revenant aux actionnaires à croissance nulle" };
