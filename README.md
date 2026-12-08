@@ -15,7 +15,7 @@ WACC, pas de TTM, fenêtre de 12 exercices aux États-Unis et 5 ailleurs.
 `src/noyau.js` est **généré** depuis le worker par `outils/generer_noyau.mjs`
 (analyse acorn, fermeture transitive des dépendances, refus de toute fonction
 qui toucherait au réseau, au KV ou à l'environnement). ROIC, capital investi,
-profil de société, EPV, EVA, moat et moteur DCF deux phases sont donc ceux du
+profil de société, EPV, EVA, moat et moteur DCF (trois étages, comme `dcf`) sont donc ceux du
 serveur. Ne jamais l'éditer à la main :
 
 ```sh
@@ -58,7 +58,8 @@ chaque étape : une étape en échec répété y apparaît en rouge.
 
 ### Ce que calcule l'étage valorisation (`incr7`)
 
-- **Seuil N** : `croissanceImplicite` du noyau — dix ans puis 2,5 % —, au
+- **Seuil N** : `croissanceImplicite` du noyau — cinq ans à la croissance, fondu de cinq ans vers 2,5 %, terminal à
+  RONIC = WACC sur le NOPAT du dernier exercice (le flux en plancher), comme `dcf` depuis w307 —, au
   taux-obstacle de l'enveloppe (10 % PEA, 11,5 % CTO), sur la valeur
   d'entreprise, depuis le plus bas du FCF du dernier exercice et de sa médiane
   sur trois. Bandes du cadre sur N ÷ croissance démontrée : vert ≤ 0,80 ·

@@ -4,16 +4,16 @@
    NE PAS EDITER A LA MAIN. Genere par outils/generer_noyau.mjs : toute
    correction se fait dans le worker, puis on regenere. C'est ce qui garantit
    qu'il n'existe QU'UNE definition du ROIC, du capital investi, de la dette,
-   de l'EPV, du profil de societe et du moteur DCF deux phases.
+   de l'EPV, du profil de societe et du moteur DCF (trois etages depuis w307).
 
    Aucune de ces fonctions n'appelle fetch, KV, env ni await (verifie a la
    generation).
 
-   Source : worker.js — worker w178 — empreinte 006da49214b8
-   24 declarations, dont 19 exportees.
+   Source : worker.js — worker w319 — empreinte 59cb47a903f3
+   27 declarations, dont 21 exportees.
    ════════════════════════════════════════════════════════════════════════ */
 
-export const NOYAU_SOURCE = {"worker":"w178","empreinte":"006da49214b8"};
+export const NOYAU_SOURCE = {"worker":"w319","empreinte":"59cb47a903f3"};
 
 const TERMINAL_G = 0.025;
 
@@ -1182,55 +1182,75 @@ function ancrageEPV(der, px) {
   return o;
 }
 
-function valeurBPA(eps0, g, ke, multiple, annees) {
+const FV_FONDU = 5;
+
+function cheminCroissance(g, gt, annees) {
+  const a = []; for (let t = 1; t <= annees; t++) a.push(g);
+  for (let j = 1; j <= FV_FONDU; j++) a.push(g + (gt - g) * j / FV_FONDU);
+  return a;
+}
+
+function valeurBPA(eps0, g, ke, multiple, annees, gt) {
   // Les flux BPA sont des flux ACTIONNAIRES : ils s'actualisent au coût des
   // fonds propres, pas au WACC (les intérêts sont déjà déduits), et aucune
   // dette nette ne se soustrait ensuite. Le terminal se pose par le MULTIPLE
   // MÉDIAN DU TITRE, jamais par une croissance perpétuelle de Gordon.
   if (!(ke > 0) || !(multiple > 0)) return null;
+  const ch = cheminCroissance(g, Number.isFinite(gt) ? gt : 0.025, annees);
   let vp = 0, e = eps0;
-  for (let t = 1; t <= annees; t++) { e = e * (1 + g); vp += e / Math.pow(1 + ke, t); }
-  return vp + (e * multiple) / Math.pow(1 + ke, annees);
+  for (let t = 1; t <= ch.length; t++) { e = e * (1 + ch[t - 1]); vp += e / Math.pow(1 + ke, t); }
+  return vp + (e * multiple) / Math.pow(1 + ke, ch.length);
 }
 
-function croissanceImpliciteBPA(cible, eps0, ke, multiple, annees) {
+function croissanceImpliciteBPA(cible, eps0, ke, multiple, annees, gt) {
   if (!(eps0 > 0) || !(cible > 0)) return null;
   let bas = -0.30, haut = 0.60;
-  const vBas = valeurBPA(eps0, bas, ke, multiple, annees);
-  const vHaut = valeurBPA(eps0, haut, ke, multiple, annees);
+  const vBas = valeurBPA(eps0, bas, ke, multiple, annees, gt);
+  const vHaut = valeurBPA(eps0, haut, ke, multiple, annees, gt);
   if (vBas === null || vHaut === null) return null;
   if (cible < vBas) return { g: bas, horsBornes: "sous -30%" };
   if (cible > vHaut) return { g: haut, horsBornes: "au-dessus de +60%" };
   for (let i = 0; i < 200; i++) {
     const m = (bas + haut) / 2;
-    const v = valeurBPA(eps0, m, ke, multiple, annees);
+    const v = valeurBPA(eps0, m, ke, multiple, annees, gt);
     if (v === null) return null;
     if (v < cible) bas = m; else haut = m;
   }
   return { g: (bas + haut) / 2, horsBornes: null };
 }
 
-function valeurDCF(fcf0, g, wacc, gt, annees) {
-  // Deux étages : croissance explicite sur `annees`, puis perpétuité à gt.
-  if (!(wacc > gt)) return null;
-  let vp = 0, f = fcf0;
-  for (let t = 1; t <= annees; t++) { f = f * (1 + g); vp += f / Math.pow(1 + wacc, t); }
-  const vt = f * (1 + gt) / (wacc - gt);
-  return vp + vt / Math.pow(1 + wacc, annees);
+function valeurDCF(fcf0, g, wacc, gt, annees, nopat0) {
+  // w307 — trois étages : `annees` à g, fondu de FV_FONDU ans vers gt, puis
+  // valeur terminale à RONIC = WACC (la croissance ne crée plus de valeur).
+  /* w308 — À RONIC = WACC, la valeur terminale est NOPAT(T+1) ÷ WACC, quel
+     que soit le réinvestissement : il ne crée plus rien. w307 y mettait le
+     FCF, inférieur au NOPAT chez qui investit encore — le terminal comptait
+     alors le réinvestissement deux fois. Le NOPAT de départ suit le même
+     chemin de croissance que le flux ; à défaut, le flux lui-même. */
+  if (!(wacc > gt) || !(wacc > 0)) return null;
+  const ch = cheminCroissance(g, gt, annees);
+  let vp = 0, f = fcf0, n = (Number.isFinite(nopat0) && nopat0 > 0) ? nopat0 : null;
+  for (let t = 1; t <= ch.length; t++) { f = f * (1 + ch[t - 1]); if (n !== null) n = n * (1 + ch[t - 1]); vp += f / Math.pow(1 + wacc, t); }
+  /* w318 — jamais sous le flux lui-même : un NOPAT comptable inférieur au FCF
+     (amortissement d'incorporels acquis, Broadcom ; base annuelle contre FCF
+     glissant) abaissait le terminal sous celui de w307. Le flux reste le
+     plancher, le NOPAT ne fait que le relever. */
+  const vt = (n !== null ? Math.max(n, f) : f) * (1 + gt) / wacc;
+  return vp + vt / Math.pow(1 + wacc, ch.length);
 }
 
-function croissanceImplicite(cible, fcf0, wacc, gt, annees) {
+function croissanceImplicite(cible, fcf0, wacc, gt, annees, nopat0) {
   // Bissection : on cherche g tel que la valeur actualisée égale la cible.
   if (!(fcf0 > 0) || !(cible > 0)) return null;
   let bas = -0.30, haut = 0.60;
-  const vBas = valeurDCF(fcf0, bas, wacc, gt, annees);
-  const vHaut = valeurDCF(fcf0, haut, wacc, gt, annees);
+  const vBas = valeurDCF(fcf0, bas, wacc, gt, annees, nopat0);
+  const vHaut = valeurDCF(fcf0, haut, wacc, gt, annees, nopat0);
   if (vBas === null || vHaut === null) return null;
   if (cible < vBas) return { g: bas, horsBornes: "sous -30%" };
   if (cible > vHaut) return { g: haut, horsBornes: "au-dessus de +60%" };
   for (let i = 0; i < 200; i++) {
     const m = (bas + haut) / 2;
-    const v = valeurDCF(fcf0, m, wacc, gt, annees);
+    const v = valeurDCF(fcf0, m, wacc, gt, annees, nopat0);
     if (v === null) return null;
     if (v < cible) bas = m; else haut = m;
   }
@@ -1290,13 +1310,16 @@ function ratioReg(n, d) {
   return `${n}/${d}`;
 }
 
-function derives(series, devise) {
+function derives(series, devise, src) {
   const S = c => series[c] || {};
   const ans = [...new Set(
     Object.keys(S("revenue")).concat(Object.keys(S("netIncome"))).concat(Object.keys(S("ebit")))
   )].map(Number).filter(Number.isFinite).sort();
 
-  const d = { annees: ans, lignes: {}, devise };
+  /* `src` (w185) : provenance par case « poste:exercice », reprise de
+     `fusionner`. Elle ne sert qu'à vérifier qu'un BPA reconstitué divise un
+     résultat net de la MÊME source que celui de sa base de référence. */
+  const d = { annees: ans, lignes: {}, devise, src: src || null };
   if (!ans.length) return d;
   const v = (c, a) => { const x = S(c)[a]; return Number.isFinite(x) ? x : null; };
 
@@ -1606,14 +1629,55 @@ function derives(series, devise) {
     }
   }
 
+  /* w186 — BPA ET ACTIONS AU NOMINAL D'AUJOURD'HUI. Une division du nominal
+     coupait la série du BPA en deux millésimes : le CAGR comparait un BPA
+     d'avant la division à un BPA d'après (Broadcom : −5,5 % sur 5 ans), et la
+     variation nette des actions était rejetée. Les facteurs sont ceux de
+     `facteursDivision` ; sans division détectée, rien ne change — les
+     séries brutes sont lues telles quelles. Un saut non entier (fusion payée
+     en actions) reste tel quel : c'est une dilution réelle, que la variation
+     nette des actions doit montrer. */
+  {
+    const fdD = facteursDivision(d, null);
+    d.divisions = fdD.splits.length ? fdD : null;
+    if (d.divisions) {
+      const derniereDivision = Math.max(...fdD.splits.map(x => x.annee));
+      for (const a of ans) {
+        const l = d.lignes[a];
+        const k = fdD.facteur[a];
+        const kk = Number.isFinite(k) ? k : (a >= derniereDivision ? 1 : null);
+        l.epsAj = (kk !== null && Number.isFinite(l.eps)) ? l.eps / kk : null;
+        l.actionsAj = (kk !== null && Number.isFinite(l.actions)) ? l.actions * kk : null;
+      }
+    }
+  }
+  const V = (a, k) => {
+    const l = d.lignes[a];
+    if (!l) return undefined;
+    return (k === "eps" && d.divisions) ? l.epsAj : l[k];
+  };
   d.cagr = {};
   for (const k of ["ca", "ebit", "fcf", "eps"]) {
     const o = {};
     for (const n of [5, 10]) {
       const a0 = dern - n;
-      o[n] = (d.lignes[a0] && d.lignes[dern]) ? cagr(d.lignes[a0][k], d.lignes[dern][k], n) : null;
+      o[n] = (d.lignes[a0] && d.lignes[dern]) ? cagr(V(a0, k), V(dern, k), n) : null;
     }
-    o.retenu = (o[5] !== null && o[10] !== null) ? Math.min(o[5], o[10]) : (o[5] !== null ? o[5] : o[10]);
+    /* w194 — FENÊTRE LONGUE = la plus longue série DOCUMENTÉE (cadre §7,
+       §7.2), pas seulement dix ans : de 6 à 9 exercices (cas typique d'une
+       série ESEF) aucune fenêtre longue n'était calculée, et au-delà de dix
+       la série complète n'entrait pas dans le minimum. Elle part du premier
+       exercice à valeur positive ; l'année de départ est publiée. */
+    {
+      let a0 = null;
+      for (const a of ans) { const v0 = V(a, k); if (Number.isFinite(v0) && v0 > 0) { a0 = a; break; } }
+      const nl = a0 !== null ? dern - a0 : 0;
+      if (nl > 5 && nl !== 10) { const cl = cagr(V(a0, k), V(dern, k), nl); if (cl !== null) o.long = { n: nl, debut: a0, valeur: cl }; }
+    }
+    const cands = [[5, o[5]], [10, o[10]], ["long", o.long ? o.long.valeur : null]].filter(x => x[1] !== null && Number.isFinite(x[1]));
+    const bas = cands.reduce((m, x) => (!m || x[1] < m[1]) ? x : m, null);
+    o.retenu = bas ? bas[1] : null;
+    o.depuis = bas ? (bas[0] === "long" ? o.long.debut : dern - bas[0]) : null;
     // FENÊTRE COURTE : ni 5 ni 10 ans disponibles (société jeune, scission
     // récente, ou série serveur tronquée). Plutôt que de renvoyer n.c. et de
     // bloquer toute l'analyse en aval — DCF propre compris — on calcule sur la
@@ -1623,11 +1687,11 @@ function derives(series, devise) {
     // qu'une variation déguisée en taux.
     if (o.retenu === null) {
       let a0 = null;
-      for (const a of ans) { const v0 = d.lignes[a][k]; if (Number.isFinite(v0) && v0 > 0) { a0 = a; break; } }
+      for (const a of ans) { const v0 = V(a, k); if (Number.isFinite(v0) && v0 > 0) { a0 = a; break; } }
       const nf = (a0 !== null) ? dern - a0 : 0;
       if (a0 !== null && nf >= 2) {
-        const c0 = cagr(d.lignes[a0][k], d.lignes[dern][k], nf);
-        if (c0 !== null) { o.court = { n: nf, debut: a0, fin: dern, valeur: c0 }; o.retenu = c0; }
+        const c0 = cagr(V(a0, k), V(dern, k), nf);
+        if (c0 !== null) { o.court = { n: nf, debut: a0, fin: dern, valeur: c0 }; o.retenu = c0; o.depuis = a0; }
 
         /* P5 — SUR FENÊTRE COURTE, DEUX POINTS NE FONT PAS UNE TENDANCE.
            Un CAGR de bout en bout sur trois intervalles ne mesure que le
@@ -1640,7 +1704,7 @@ function derives(series, devise) {
            lieu des deux extrêmes, et on retient LE PLUS BAS des deux — même
            doctrine que le « plus bas entre 5 et 10 ans » appliquée ailleurs.
            Les deux valeurs sont publiées, aucune n'est effacée. */
-        const pts = ans.map(a => ({ x: a, y: d.lignes[a][k] })).filter(p => Number.isFinite(p.y) && p.y > 0);
+        const pts = ans.map(a => ({ x: a, y: V(a, k) })).filter(p => Number.isFinite(p.y) && p.y > 0);
         if (pts.length >= 3) {
           const n = pts.length;
           const mx = pts.reduce((s, p) => s + p.x, 0) / n;
@@ -1787,8 +1851,8 @@ function derives(series, devise) {
   d.retraitement = rt;
   d.roeMedian = mediane(ans.map(a => d.lignes[a].roe));
   const a0 = f[0];
-  let va = (d.lignes[a0] && d.lignes[a0].actions && d.lignes[dern].actions)
-    ? (d.lignes[dern].actions / d.lignes[a0].actions - 1) : null;
+  const act = a => d.lignes[a] ? (d.divisions ? d.lignes[a].actionsAj : d.lignes[a].actions) : null;
+  let va = (act(a0) && act(dern)) ? (act(dern) / act(a0) - 1) : null;
   // Garde-fou : un split d'actions non ajusté dans les faits XBRL produit un
   // écart de plusieurs centaines de % qui n'est PAS une dilution/rachat réel.
   // Au-delà de ±300%, c'est presque certainement un split, pas du capital
@@ -1799,4 +1863,49 @@ function derives(series, devise) {
   return d;
 }
 
-export { derives, roicRetenu, profilSociete, moatPropre, preuvesMoat, ancrageEPV, ancrageEVA, trajectoireROIC, valeurDCF, croissanceImplicite, valeurBPA, croissanceImpliciteBPA, mediane, cagr, pct, num, millions, TERMINAL_G, EPV_TAUX_OBSTACLE };
+function facteursDivision(der, px) {
+  const out = { facteur: {}, splits: [], coupe: null };
+  const L = der && der.lignes ? der.lignes : {};
+  const ans = (der && der.annees) || [];
+  const base = {};
+  for (const a of ans) {
+    const l = L[a]; if (!l) continue;
+    if (Number.isFinite(l.rn) && l.rn > 0 && Number.isFinite(l.eps) && l.eps > 0) base[a] = l.rn / l.eps;
+    else if (Number.isFinite(l.actions) && l.actions > 0 && Number.isFinite(l.eps)) base[a] = l.actions;
+  }
+  const avecBase = ans.filter(a => Number.isFinite(base[a]));
+  const evts = (px && Array.isArray(px.splits)) ? px.splits : [];
+  let cumul = 1;
+  for (let i = avecBase.length - 1; i >= 0; i--) {
+    const a1 = avecBase[i];
+    out.facteur[a1] = cumul;
+    if (i === 0) break;
+    const a0 = avecBase[i - 1];
+    const r = base[a1] / base[a0];
+    // Seuil 1,4 et non 1,5 : une division 3 pour 2 vaut exactement 1,5 et
+    // l'arrondi flottant la ferait passer sous le seuil une fois sur deux.
+    if (!(r >= 1.4 || r <= 0.714)) continue;
+    const inv = r < 1;
+    const k0 = Math.round(inv ? 1 / r : r);
+    const k = inv ? 1 / k0 : k0;
+    /* Confirmation par la source de cours : un événement daté dont le facteur
+       vaut le saut observé — y compris une division 3 pour 2 (×1,5), qu'aucun
+       arrondi à l'entier ne reconnaîtrait. */
+    const ev = evts.find(e => e && e.date && e.date >= `${a0}-01-01` && e.date <= `${a1 + 1}-03-31` && Number.isFinite(e.facteur) && Math.abs(e.facteur / r - 1) <= 0.06);
+    if (ev) { out.splits.push({ annee: a1, facteur: ev.facteur, confirme: true }); cumul *= ev.facteur; }
+    else if (k0 >= 2 && Math.abs(r / k - 1) <= 0.06) { out.splits.push({ annee: a1, facteur: k, confirme: false }); cumul *= k; }
+    else {
+      /* Saut non entier sans événement de cours : opération sur titres
+         (fusion payée en actions…) ou division non reconnue. Les exercices
+         antérieurs gardent le facteur des divisions POSTÉRIEURES seulement,
+         sans ajuster ce saut : c'est la série brute d'avant w186. Les
+         médianes de PER, elles, coupent ici (`bpaEtendu`). */
+      out.coupe = { annee: a1, facteur: r };
+      for (let j = i - 1; j >= 0; j--) out.facteur[avecBase[j]] = cumul;
+      break;
+    }
+  }
+  return out;
+}
+
+export { derives, roicRetenu, profilSociete, moatPropre, preuvesMoat, ancrageEPV, ancrageEVA, trajectoireROIC, valeurDCF, croissanceImplicite, valeurBPA, croissanceImpliciteBPA, cheminCroissance, FV_FONDU, mediane, cagr, pct, num, millions, TERMINAL_G, EPV_TAUX_OBSTACLE };

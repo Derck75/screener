@@ -85,7 +85,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: python src/incr6_prix.py
 
-  # Ratios de prix par le noyau du worker (seuil N deux phases, EPV, devises)
+  # Ratios de prix par le noyau du worker (seuil N trois etages, EPV, devises)
   # — audit C2. Apres les cours : il lit `metriques.cours` et la capitalisation.
   valorisation:
     runs-on: ubuntu-24.04

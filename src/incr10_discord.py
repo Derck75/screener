@@ -37,8 +37,9 @@ PLAFOND_NOMS = int(os.environ.get("PLAFOND_NOMS", "5"))
 LISTE_MAX = int(os.environ.get("LISTE_MAX", "60"))
 
 # Candidate au sens de la notification hebdomadaire. Le critere de
-# croissance est le SEUIL N du cadre (bande verte, ratio <= 0,80) : moteur deux
-# phases du serveur, dix ans puis 2,5 %, au taux-obstacle de l'enveloppe
+# croissance est le SEUIL N du cadre (bande verte, ratio <= 0,80) : moteur du
+# serveur (trois etages depuis w307 : cinq ans, fondu de cinq ans, terminal a
+# RONIC = WACC ; noyau w319 depuis le 08/12/2026), au taux-obstacle de l'enveloppe
 # (etage valorisation, audit C2) — jamais le point 2 de la note PRIX, que le
 # cadre calcule au WACC et interdit de fusionner avec N. Volontairement plus
 # exigeant que le preset `strict` du screener : on ne signale pas ce qu'on
@@ -473,7 +474,7 @@ def main():
         detail, reste_r = encore[:PLAFOND_NOMS], encore[PLAFOND_NOMS:]
         blocs = [f"*{len(amorcees)} candidates enregistrées sans envoi lors des amorçages "
                  f"des 19 et 23/09 ; {len(encore)} le sont encore avec la méthode du jour "
-                 f"(seuil N deux phases, moat propre). Les {len(amorcees) - len(encore)} autres "
+                 f"(seuil N du moteur du serveur, moat propre). Les {len(amorcees) - len(encore)} autres "
                  f"ne passent plus les critères.*"]
         if detail:
             blocs.append("\n\n".join(ligne(c) for c in detail))
@@ -576,7 +577,7 @@ def main():
         blocs.append("*« Profits actuels » rapporte le pouvoir bénéficiaire — ce que "
                      "vaudrait la société si elle cessait de croître — à ce que le marché "
                      "la paie. La ligne suivante confronte le seuil N — croissance nécessaire "
-                     "sur dix ans, puis 2,5 %, pour rapporter 10 % par an en PEA, 11,5 % en CTO — "
+                     "cinq ans, puis ralentie en cinq ans, pour rapporter 10 % par an en PEA, 11,5 % en CTO — "
                      "à celle réellement démontrée, au moins 4 % par an pour figurer ici. "
                      "⚠️ cycle incomplet : cinq exercices seulement, la médiane peut capitaliser "
                      "un sommet.*\n\n🔴 **Watchlist, pas des idées.** Moat calculé, aucune fair value.")

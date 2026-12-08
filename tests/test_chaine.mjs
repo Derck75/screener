@@ -2,7 +2,7 @@
    Aucun reseau : la BCE est bouchonnee. Verifie les verdicts de l'audit :
    SPAC hors perimetre, « incomplet » distinct de « float », cyclique par
    chutes d'EBIT, moat propre du noyau, croissance demontree du cadre, seuil N
-   deux phases, taux-obstacle par enveloppe, conversion de devise. */
+   au moteur du serveur (trois etages), taux-obstacle par enveloppe, conversion de devise. */
 import { creerBase, installer } from './faux_d1.mjs';
 
 process.env.CF_ACCOUNT = 'a'; process.env.CF_DB = 'b'; process.env.CF_TOKEN = 'c';
@@ -65,7 +65,9 @@ verifier(M('MSFT')?.moat_propre && M('MSFT').score_moat_max >= 3, `moat propre d
 verifier(M('MSFT')?.croissance_source === 'fcf' && M('MSFT').croissance_demontree > 10, `croissance démontrée FCF (${M('MSFT')?.croissance_demontree?.toFixed(1)} %)`);
 verifier(M('MSFT')?.epv_capitaux > 0 && M('MSFT')?.plancher_epv > 0, 'EPV du noyau stockée');
 verifier(Number.isFinite(M('MSFT')?.fcf_divergence) && Math.abs(M('MSFT').fcf_divergence) < 3 && M('MSFT').base_creux === 0, `FCF aligné sur CA et EBIT : aucune divergence (${M('MSFT')?.fcf_divergence?.toFixed(1)} pts), base saine`);
-verifier(M('MSFT')?.fcf_depart > 0 && M('MSFT')?.noyau === 'w178', `FCF de départ et version du noyau (${M('MSFT')?.noyau})`);
+const { NOYAU_SOURCE: NS } = await import(new URL('../src/noyau.js', import.meta.url).href);
+verifier(M('MSFT')?.fcf_depart > 0 && M('MSFT')?.noyau === NS.worker, `FCF de départ et version du noyau (${M('MSFT')?.noyau})`);
+verifier(M('MSFT')?.nopat_dernier > 0, `NOPAT du dernier exercice stocké pour le terminal (${M('MSFT')?.nopat_dernier})`);
 
 // Etage prix simule
 for (const [t, c] of [['MSFT', 470], ['AAPL', 230], ['V', 330], ['MA', 560], ['NVDA', 180], ['CROI', 90], ['CYCL', 40], ['EQNR.OL', 280]])
@@ -76,7 +78,7 @@ const V = await import(new URL('../src/incr7_valorisation.mjs', import.meta.url)
 await V.main();
 const msft = M('MSFT');
 const y = msft.fcf_yield, gordon = 100 * (0.115 - y) / (1 + y);
-verifier(msft.croissance_implicite > gordon + 3, `MSFT : N deux phases ${msft.croissance_implicite.toFixed(1)} % > Gordon ${gordon.toFixed(1)} %`);
+verifier(msft.croissance_implicite > gordon + 3, `MSFT : N trois étages ${msft.croissance_implicite.toFixed(1)} % > Gordon ${gordon.toFixed(1)} %`);
 verifier(msft.taux_obstacle === 11.5 && M('EQNR.OL').taux_obstacle === 10, 'taux-obstacle par enveloppe (CTO 11,5 · PEA 10)');
 verifier(['vert', 'orange', 'jaune', 'rouge'].includes(msft.bande_n) && Math.abs(msft.n_ratio - msft.croissance_implicite / msft.croissance_demontree) < 1e-6, `bande du cadre (${msft.bande_n}, ratio ${msft.n_ratio.toFixed(2)})`);
 const eq = M('EQNR.OL');
@@ -99,8 +101,11 @@ verifier(M('SPAC').croissance_implicite === null, 'exclue : pas valorisée');
   verifier(rouge.bande_n === 'rouge', 'un rouge reste rouge malgré la divergence');
   // juste valeur rapide : même moteur DCF, 80 % de la croissance démontrée
   const fv = V.valoriser({ ...base, croissance_demontree: 10, n_ex_total: 10 }, { USD: 1, EUR: 1 });
-  let vp = 0, f = 1e9; for (let t = 1; t <= 10; t++) { f *= 1.08; vp += f / Math.pow(1.115, t); }
-  const attendu = (vp + f * 1.025 / (0.115 - 0.025) / Math.pow(1.115, 10)) / 1e10;
+  /* moteur du serveur (w307-w318) : cinq ans à g, fondu de cinq ans vers 2,5 %, terminal à RONIC = WACC sur le flux
+     (la base de test n'a pas de NOPAT) */
+  const chemin = g => [g, g, g, g, g, ...[1, 2, 3, 4, 5].map(j => g + (0.025 - g) * j / 5)];
+  let vp = 0, f = 1e9; chemin(0.08).forEach((g, i) => { f *= 1 + g; vp += f / Math.pow(1.115, i + 1); });
+  const attendu = (vp + f * 1.025 / 0.115 / Math.pow(1.115, 10)) / 1e10;
   verifier(Math.abs(fv.fv_sur_cours - attendu) < 1e-9 && fv.fv_g === 8 && fv.fv_fiabilite === 'complete', `FV rapide : DCF à 8 %/an (80 % de 10 %), ${fv.fv_sur_cours.toFixed(2)} × le cours, complète`);
   verifier(div.fv_fiabilite === 'partielle' && /base contestable/.test(div.fv_note) && div.fv_g === 15, 'base contestable : partielle, croissance plafonnée à 15 %');
   const sansG = V.valoriser({ ...base, croissance_demontree: null, n_ex_total: 5 }, { USD: 1, EUR: 1 });
@@ -121,8 +126,8 @@ verifier(M('SPAC').croissance_implicite === null, 'exclue : pas valorisée');
   const acq = V.valoriser({ ...base, croissance_demontree: 10, n_ex_total: 10, ca_cagr5: 25, roic_median: 8, roic_organique: 18, biais_acquereur: 1 }, { USD: 1, EUR: 1 }, cpt);
   verifier(acq.fv_methode === 'dcf+croissance', 'acquéreur : ROIC organique retenu, le goodwill ne bloque pas à tort');
   const med = V.valoriser({ ...base, croissance_demontree: 10, n_ex_total: 10 }, { USD: 1, EUR: 1 }, { ca: 4e9, marges: [0.1, 0.4, 0.3, 0.2, 0.15, 0.25], margeMax: 0.4, sbcN: 3 });
-  let vp2 = 0, f2 = 0.25 * 4e9; for (let t = 1; t <= 10; t++) { f2 *= 1.08; vp2 += f2 / Math.pow(1.115, t); }
-  const att2 = (vp2 + f2 * 1.025 / (0.115 - 0.025) / Math.pow(1.115, 10)) / 1e10;
+  let vp2 = 0, f2 = 0.25 * 4e9; chemin(0.08).forEach((g, i) => { f2 *= 1 + g; vp2 += f2 / Math.pow(1.115, i + 1); });
+  const att2 = (vp2 + f2 * 1.025 / 0.115 / Math.pow(1.115, 10)) / 1e10;
   verifier(Math.abs(med.fv_sur_cours - att2) < 1e-9 && med.fv_base === 'marge FCF médiane 5 ex. · SBC déduite' && med.fv_fiabilite === 'complete', 'base : marge médiane des 5 derniers exercices × dernier CA, SBC déduite');
   const court = V.valoriser({ ...base, croissance_demontree: 10, n_ex_total: 10 }, { USD: 1, EUR: 1 }, { ca: 4e9, marges: [0.2, 0.22], margeMax: 0.22, sbcN: 0 });
   verifier(court.fv_sur_cours > 0 && court.fv_fiabilite === 'partielle' && /marge sur 2 exercices/.test(court.fv_note), 'deux exercices seulement : calculé quand même, partielle');
