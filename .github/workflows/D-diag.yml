@@ -27,8 +27,11 @@ jobs:
         if: ${{ inputs.sonde != '' }}
         env:
           URL: ${{ inputs.sonde }}
+        # Meme User-Agent que les collecteurs : le 08/12, « Mozilla/5.0 » seul recevait le defi
+        # Cloudflare de StockAnalysis (403 « Just a moment… ») la ou le screener lisait normalement —
+        # une sonde qui ne se presente pas comme le collecteur diagnostique un blocage qui n existe pas.
         run: |
-          curl -sS -m 30 -A "Mozilla/5.0" -o /tmp/r -w "HTTP %{http_code} · %{size_download} octets · %{content_type}\n" "$URL" || true
+          curl -sS -m 30 -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" -o /tmp/r -w "HTTP %{http_code} · %{size_download} octets · %{content_type}\n" "$URL" || true
           head -c 4000 /tmp/r; echo
       - name: Diagnostic lecture seule
         if: ${{ inputs.sources != true && inputs.sonde == '' }}
