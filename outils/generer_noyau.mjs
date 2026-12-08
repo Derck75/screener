@@ -31,6 +31,7 @@ export const RACINES = [
   "derives", "roicRetenu", "profilSociete", "moatPropre", "preuvesMoat",
   "ancrageEPV", "ancrageEVA", "trajectoireROIC",
   "valeurDCF", "croissanceImplicite", "valeurBPA", "croissanceImpliciteBPA",
+  "cheminCroissance", "FV_FONDU",
   "mediane", "cagr", "pct", "num", "millions", "TERMINAL_G", "EPV_TAUX_OBSTACLE",
 ];
 
@@ -87,7 +88,7 @@ export function generer(src, nomSource) {
    NE PAS EDITER A LA MAIN. Genere par outils/generer_noyau.mjs : toute
    correction se fait dans le worker, puis on regenere. C'est ce qui garantit
    qu'il n'existe QU'UNE definition du ROIC, du capital investi, de la dette,
-   de l'EPV, du profil de societe et du moteur DCF deux phases.
+   de l'EPV, du profil de societe et du moteur DCF (trois etages depuis w307).
 
    Aucune de ces fonctions n'appelle fetch, KV, env ni await (verifie a la
    generation).

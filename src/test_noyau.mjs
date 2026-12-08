@@ -137,20 +137,27 @@ const EC = ancrageEPV(derives(COURTE, "USD"), 100);
 verifier("EPV refuse sur fenetre courte",
   !Number.isFinite(EC?.valeur), "une fenetre de 3 exercices ne doit rien produire");
 
-console.log("\n[DCF deux phases — moteur du seuil N]");
-// Cas fabrique : FCF 100, croissance 10 % sur 10 ans, puis 2,5 %, taux 10 %.
-const V = valeurDCF(100, 0.10, 0.10, 0.025, 10);
-verifier("valeur deux phases finie et positive", Number.isFinite(V) && V > 0, `V=${V}`);
-const G = croissanceImplicite(V, 100, 0.10, 0.025, 10);
+console.log("\n[DCF trois etages (w307) — moteur du seuil N]");
+// Cas fabrique : FCF 100, croissance 10 % cinq ans, fondu de cinq ans vers 2,5 %, terminal a RONIC = WACC, taux 10 %.
+const V = valeurDCF(100, 0.10, 0.10, 0.025, 5);
+verifier("valeur trois etages finie et positive", Number.isFinite(V) && V > 0, `V=${V}`);
+const G = croissanceImplicite(V, 100, 0.10, 0.025, 5);
 verifier("la croissance implicite retrouve la croissance posee",
   G && Math.abs(G.g - 0.10) < 1e-6, `g=${G && G.g}`);
-verifier("taux <= croissance terminale refuse", valeurDCF(100, 0.05, 0.02, 0.025, 10) === null);
+verifier("taux <= croissance terminale refuse", valeurDCF(100, 0.05, 0.02, 0.025, 5) === null);
+// Terminal a RONIC = WACC : a croissance nulle partout, la valeur est exactement le flux capitalise (100 / 10 %).
+verifier("terminal a RONIC = WACC : croissance nulle -> flux / WACC", Math.abs(valeurDCF(100, 0, 0.10, 0, 5) - 1000) < 1e-6,
+  `V0=${valeurDCF(100, 0, 0.10, 0, 5)}`);
+// w308-w318 : le NOPAT releve le terminal, jamais il ne l'abaisse sous le flux.
+const vF = valeurDCF(100, 0.05, 0.10, 0.025, 5);
+verifier("NOPAT superieur au flux : terminal releve", valeurDCF(100, 0.05, 0.10, 0.025, 5, 150) > vF);
+verifier("NOPAT inferieur au flux : le flux reste le plancher", Math.abs(valeurDCF(100, 0.05, 0.10, 0.025, 5, 50) - vF) < 1e-9);
 // Le cas Microsoft de l'audit : un Gordon perpetuel exige 9,5 %, le moteur
-// deux phases bien davantage. On verifie seulement le SENS de l'ecart.
+// du serveur bien davantage. On verifie seulement le SENS de l'ecart.
 const cible = 100 / 0.021;              // rendement FCF de 2,1 %
 const gordon = (0.115 - 0.021) / 1.021;
-const N = croissanceImplicite(cible, 100, 0.115, 0.025, 10);
-verifier("N deux phases > croissance perpetuelle de Gordon", N && N.g > gordon + 0.05,
+const N = croissanceImplicite(cible, 100, 0.115, 0.025, 5);
+verifier("N trois etages > croissance perpetuelle de Gordon", N && N.g > gordon + 0.05,
   `N=${N && N.g}, Gordon=${gordon}`);
 
 console.log("\n[Donnees insuffisantes]");

@@ -169,7 +169,7 @@ const COLONNES = ["roic_median", "roic_dernier", "spread_median", "n_ex_roic_sup
   "score_moat_max", "biais_acquereur", "ebit_dispersion", "drapeaux",
   "eva_capitaux", "eva_statut", "eva_h", "ca_cagr5", "fcf_cagr5", "roic_organique",
   "n_non_calculable", "moat_propre", "croissance_demontree", "croissance_source",
-  "plancher_epv", "epv_capitaux", "epv_statut", "fcf_depart", "dette_nette", "rn_dernier",
+  "plancher_epv", "epv_capitaux", "epv_statut", "fcf_depart", "dette_nette", "rn_dernier", "nopat_dernier",
   "ebit_chutes", "fcf_divergence", "base_creux", "noyau", "exclusion", "maj"];
 const COLONNES_TEXTE = ["denominateur_roic", "base_roic", "profil_type", "profil_ko",
   "drapeaux", "eva_statut", "moat_propre", "croissance_source", "epv_statut", "noyau",
@@ -202,7 +202,7 @@ async function main() {
     ca_cagr5: "REAL", fcf_cagr5: "REAL", roic_organique: "REAL",
     moat_propre: "TEXT", croissance_demontree: "REAL", croissance_source: "TEXT",
     plancher_epv: "REAL", epv_capitaux: "REAL", epv_statut: "TEXT", fcf_depart: "REAL",
-    dette_nette: "REAL", rn_dernier: "REAL", ebit_chutes: "INTEGER", noyau: "TEXT",
+    dette_nette: "REAL", rn_dernier: "REAL", nopat_dernier: "REAL", ebit_chutes: "INTEGER", noyau: "TEXT",
     fcf_divergence: "REAL", base_creux: "INTEGER" });
   await migrer("societe", { secteur: "TEXT", sic: "TEXT" });
   console.log(`noyau : worker ${NOYAU_SOURCE.worker}, empreinte ${NOYAU_SOURCE.empreinte}`);
@@ -558,6 +558,9 @@ async function main() {
       fcf_depart: (Number.isFinite(fcfDep) && fcfDep > 0) ? fcfDep : null,
       dette_nette: Number.isFinite(der1?.dn) ? der1.dn : null,
       rn_dernier: Number.isFinite(der1?.rn) ? der1.rn : null,
+      /* NOPAT du dernier exercice (EBIT × (1 − impôt effectif)) : il porte le terminal à RONIC = WACC du moteur
+         de `dcf` (w308), le flux restant le plancher (w318). Le même que celui du serveur, dans la devise des comptes. */
+      nopat_dernier: Number.isFinite(der1?.nopat) && der1.nopat > 0 ? der1.nopat : null,
       ebit_chutes: ebitChutes, fcf_divergence: fcfDiv, base_creux: baseCreux,
       noyau: NOYAU_SOURCE.worker,
       exclusion: excl, maj: RUN_TS,

@@ -7,8 +7,15 @@
  * passait la ou le cadre colore rouge. L'ecart grandit avec le multiple, donc
  * precisement sur les compounders.
  * Ici, N est calcule par le MEME moteur que `dcf` : `croissanceImplicite`,
- * deux phases, dix ans puis 2,5 %, au taux-obstacle de l'enveloppe — 10 % PEA,
- * 11,5 % CTO —, sur la valeur d'entreprise (capitalisation + dette nette).
+ * au taux-obstacle de l'enveloppe — 10 % PEA, 11,5 % CTO —, sur la valeur
+ * d'entreprise (capitalisation + dette nette).
+ * 08/12/2026 — MOTEUR DU SERVEUR w319 (noyau regenere ; il datait de w178) :
+ * trois etages comme `dcf` depuis w307 — cinq ans a la croissance, fondu de
+ * cinq ans vers 2,5 %, puis valeur terminale a RONIC = WACC sur le NOPAT du
+ * dernier exercice, le flux restant le plancher (w308, w318). L'ancien moteur
+ * (dix ans puis Gordon a 2,5 %) exigeait pour le meme prix une croissance
+ * plus basse : la bande verte retenait environ un quart de societes que
+ * l'analyse aurait colorees autrement.
  *
  * CE QUI N'EST PAS LE SERVEUR, ET SE DIT : le FCF de depart est le plus bas du
  * dernier exercice et de la mediane des trois derniers (pas de TTM ici), et la
@@ -19,21 +26,24 @@
  * publie en dollars et cote en couronnes : la capitalisation est convertie au
  * cours de reference BCE du jour avant tout ratio.
  */
-import { croissanceImplicite, valeurDCF, TERMINAL_G, NOYAU_SOURCE } from './noyau.js';
+import { croissanceImplicite, valeurDCF, cheminCroissance, TERMINAL_G, NOYAU_SOURCE } from './noyau.js';
 
 const { CF_ACCOUNT, CF_DB, CF_TOKEN } = process.env;
 const URL_D1 = `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/d1/database/${CF_DB}/query`;
 const RUN_TS = new Date().toISOString().slice(0, 19) + "Z";
-const ANNEES = 10;
+/* Années à la croissance avant le fondu : la valeur par défaut de `dcf` (w307). Le fondu (FV_FONDU, 5 ans) est
+   celui du noyau ; il ne se règle pas ici. */
+const ANNEES = 5;
 const OBSTACLE = { pea: 0.10, cto: 0.115 };
 const EPV_INVRAISEMBLABLE = 5;
 /* JUSTE VALEUR RAPIDE (22/11/2026). Le screener ne donnait aucune fair value :
    des ratios (N, EPV/cours) qui « veulent tout et rien dire » pour décider
    d'ouvrir un dossier. Ici, une seule valeur, simple et explicable, par le
    MÊME moteur DCF que le serveur : le FCF de départ croît à 80 % de la
-   croissance démontrée (plafonnée à 15 %/an) pendant dix ans, puis 2,5 %,
-   actualisé au taux-obstacle de l'enveloppe (10 % PEA, 11,5 % CTO), moins la
-   dette nette. 80 % : c'est la frontière de la bande verte du cadre (N ≤ 80 %
+   croissance démontrée (plafonnée à 15 %/an) pendant cinq ans, puis ralentit
+   en cinq ans vers 2,5 %, et la valeur terminale est prise à RONIC = WACC
+   (NOPAT du dernier exercice, le flux en plancher) — actualisé au taux-obstacle
+   de l'enveloppe (10 % PEA, 11,5 % CTO), moins la dette nette. 80 % : c'est la frontière de la bande verte du cadre (N ≤ 80 %
    du réalisé) — une décote positive dit donc « le prix exige moins que 80 % de
    ce que la société a déjà fait ». Elle trie et alerte ; l'analyse (dossier,
    moat, fv blended) reste seule à décider. « partielle » quand une prémisse
@@ -44,8 +54,8 @@ export const FV_PART = 0.8, FV_G_MAX = 15;
    voit pas une société dont le FCF est encore faible ou négatif parce qu'elle
    investit pour croître. Pour les sociétés en FORTE CROISSANCE (CA +12 %/an ou
    plus, sur 5 ans), une seconde valeur part du CHIFFRE D'AFFAIRES : il croît à
-   80 % de son rythme démontré (plafond 30 %), ce rythme décroissant en ligne
-   droite jusqu'à 2,5 % la dixième année ; la marge de FCF passe de l'actuelle
+   80 % de son rythme démontré (plafond 30 %) cinq ans, puis ralentit en cinq
+   ans vers 2,5 % — le chemin de `dcf` ; la marge de FCF passe de l'actuelle
    à la MEILLEURE marge déjà réalisée sur six exercices (bornée 5-30 %) ; même
    actualisation, même dette nette. Ce n'est pas une prévision d'analystes :
    c'est la trajectoire que la société a déjà montrée, prolongée en ralentissant.
@@ -67,17 +77,19 @@ export const FORTE_CROISSANCE = 12, CA_G_MAX = 30, MARGE_MIN = 5, MARGE_MAX = 30
    tort) atteint le taux-obstacle. */
 export const MARGE_ANS = 5;
 function mediane(liste) { const b = [...liste].sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; }
+/* 08/12/2026 — même chemin que `dcf` (cinq ans à g0, fondu de cinq ans) et même terminal : à RONIC = WACC la
+   croissance au-delà de l'horizon ne crée plus de valeur, donc FCF(T+1) ÷ r et non plus un Gordon à 2,5 %. */
 export function valeurCroissance(ca0, marge0, margeCible, g0, r, gt = TERMINAL_G, n = ANNEES) {
   if (!(ca0 > 0) || !(r > gt)) return null;
+  const ch = cheminCroissance(g0, gt, n), T = ch.length;
   let ca = ca0, vp = 0, fcf = 0;
-  for (let t = 1; t <= n; t++) {
-    const g = g0 + (gt - g0) * (t - 1) / (n - 1);
-    ca *= 1 + g;
-    const m = marge0 + (margeCible - marge0) * t / n;
+  for (let t = 1; t <= T; t++) {
+    ca *= 1 + ch[t - 1];
+    const m = marge0 + (margeCible - marge0) * t / T;
     fcf = ca * m;
     vp += fcf / Math.pow(1 + r, t);
   }
-  return vp + fcf * (1 + gt) / (r - gt) / Math.pow(1 + r, n);
+  return vp + fcf * (1 + gt) / r / Math.pow(1 + r, T);
 }
 // Ecart, en points de croissance annuelle, au-dela duquel un FCF « croit
 // nettement plus vite » que le CA et l EBIT (§11 du cadre).
@@ -178,11 +190,12 @@ export function valoriser(l, eur, cpt) {
   o.taux_obstacle = r * 100;
   const dn = Number.isFinite(Number(l.dette_nette)) && l.dette_nette !== null ? Number(l.dette_nette) : 0;
   const fcf0 = Number(l.fcf_depart);
+  const nopat0 = Number(l.nopat_dernier) > 0 ? Number(l.nopat_dernier) : null;   // terminal à RONIC = WACC (w308)
   const ve = capi + dn;
   if (!(fcf0 > 0)) o.n_note = "FCF de départ négatif ou absent — N non calculable (le serveur basculerait en BPA)";
   else if (!(ve > 0)) o.n_note = "trésorerie nette supérieure à la capitalisation — N non calculable";
   else {
-    const g = croissanceImplicite(ve, fcf0, r, TERMINAL_G, ANNEES);
+    const g = croissanceImplicite(ve, fcf0, r, TERMINAL_G, ANNEES, nopat0);
     if (g && Number.isFinite(g.g)) {
       o.croissance_implicite = g.g * 100;
       if (g.horsBornes) o.n_note = `N ${g.horsBornes} — valeur plafonnée`;
@@ -242,7 +255,7 @@ export function valoriser(l, eur, cpt) {
     if (o.bande_n === "reserve") motifs.push("base contestable");
     if (Number.isFinite(Number(l.n_ex_total)) && Number(l.n_ex_total) < 8) motifs.push("historique court");
     if (o.devise_ecart && !o.devise_ecart.includes("/")) motifs.push("devise supposée");
-    const ve = valeurDCF(fcfB, g / 100, r, TERMINAL_G, ANNEES);
+    const ve = valeurDCF(fcfB, g / 100, r, TERMINAL_G, ANNEES, nopat0);
     if (Number.isFinite(ve) && ve - dn > 0) {
       o.fv_sur_cours = (ve - dn) / capi;
       o.fv_g = g;
@@ -291,11 +304,11 @@ const COLS = ["croissance_implicite", "taux_obstacle", "n_ratio", "bande_n", "n_
 const TEXTE = new Set(["bande_n", "n_note", "devise_ecart", "fv_fiabilite", "fv_note", "fv_methode", "fv_base"]);
 
 export async function main() {
-  console.log(`incr7_valorisation v1 — Run ${RUN_TS} — noyau ${NOYAU_SOURCE.worker} (${NOYAU_SOURCE.empreinte})`);
+  console.log(`incr7_valorisation v2 (moteur trois étages) — Run ${RUN_TS} — noyau ${NOYAU_SOURCE.worker} (${NOYAU_SOURCE.empreinte})`);
   await migrer("metriques", { croissance_implicite: "REAL", taux_obstacle: "REAL", n_ratio: "REAL",
     bande_n: "TEXT", n_note: "TEXT", epv_sur_cours: "REAL", eva_sur_cours: "REAL", concordance: "REAL",
     part_tresorerie: "REAL", fcf_yield: "REAL", per_courant: "REAL", capi_eur: "REAL",
-    devise_ecart: "TEXT", maj_valorisation: "TEXT", fv_sur_cours: "REAL", fv_g: "REAL", fv_fiabilite: "TEXT", fv_note: "TEXT",
+    devise_ecart: "TEXT", maj_valorisation: "TEXT", nopat_dernier: "REAL", fv_sur_cours: "REAL", fv_g: "REAL", fv_fiabilite: "TEXT", fv_note: "TEXT",
     fv_dcf_sur_cours: "REAL", fv_croissance_sur_cours: "REAL", fv_methode: "TEXT", forte_croissance: "INTEGER", fv_base: "TEXT" });
   await migrer("societe", { devise_comptes: "TEXT" });
 
@@ -312,7 +325,7 @@ export async function main() {
   const lignes = [];
   for (let p = 0; ; p++) {
     const r = (await d1("SELECT m.ticker, m.cours, m.fcf_depart, m.dette_nette, m.epv_capitaux, m.eva_capitaux, "
-      + "m.croissance_demontree, m.fcf_divergence, m.base_creux, m.rn_dernier, m.n_ex_total, m.ca_cagr, m.ca_cagr5, m.profil_type, m.roic_median, m.roic_organique, m.biais_acquereur, s.capitalisation, s.eligible_pea, s.devise_comptes "
+      + "m.croissance_demontree, m.fcf_divergence, m.base_creux, m.rn_dernier, m.nopat_dernier, m.n_ex_total, m.ca_cagr, m.ca_cagr5, m.profil_type, m.roic_median, m.roic_organique, m.biais_acquereur, s.capitalisation, s.eligible_pea, s.devise_comptes "
       + "FROM metriques m JOIN societe s ON s.ticker = m.ticker "
       + "WHERE m.exclusion IS NULL AND m.cours IS NOT NULL ORDER BY m.ticker LIMIT 5000 OFFSET ?", [p * 5000]))[0].results;
     if (!r.length) break;
