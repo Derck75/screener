@@ -14,9 +14,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 08/12/2026 — HORAIRE TENU PAR CLOUDFLARE. Le `schedule` de GitHub part avec 8 à 23 h de retard sur
+  # les tâches quotidiennes (mesuré sur dix passages) ; le worker lance ce workflow à l'heure (DECLENCHEURS).
+  # Le `schedule` reste le filet si Cloudflare tombe : il s'abstient quand un passage déclenché a réussi
+  # dans les 30 dernières heures, et repasse si ce passage a échoué.
+  garde:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      faire: ${{ steps.g.outputs.faire }}
+    steps:
+      - id: g
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENEMENT: ${{ github.event_name }}
+          HEURES: "30"
+        run: |
+          faire=true
+          if [ "$EVENEMENT" = "schedule" ]; then
+            wf=$(basename "${GITHUB_WORKFLOW_REF%%@*}")
+            depuis=$(date -u -d "-$HEURES hours" +%Y-%m-%dT%H:%M:%SZ)
+            n=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs" -f event=workflow_dispatch -f status=success -f "created=>=$depuis" -f per_page=1 --jq .total_count || echo 0)
+            [ "${n:-0}" -gt 0 ] && faire=false
+          fi
+          echo "faire=$faire" >> "$GITHUB_OUTPUT"
+          echo "Événement $EVENEMENT — exécution : $faire"
+
   # FENETRE GLISSANTE (audit M8) : la liste d'exercices est calculee a chaque
   # passage. Ecrite en dur (2014-2025), elle n'aurait jamais lu 2026.
   fenetre:
+    needs: garde
+    if: needs.garde.outputs.faire == 'true'
     runs-on: ubuntu-24.04
     outputs:
       annees: ${{ steps.f.outputs.annees }}
@@ -66,8 +95,9 @@ jobs:
 
   etat:
     runs-on: ubuntu-24.04
-    needs: comptes
-    if: always()
+    needs: [garde, comptes]
+    # le filet GitHub qui s'abstient (garde) n'a pas d'état à écrire
+    if: always() && needs.garde.outputs.faire == 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
