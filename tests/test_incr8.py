@@ -85,4 +85,30 @@ sys.argv = ["incr8", "--taille", "30"]
 I8.main()
 ok(journaux and journaux[-1][0] == "PANNE" and "25/25 pages servies sans aucun CA" in journaux[-1][4], "25 cibles servies sans CA : PANNE (extraction à revoir)")
 ok(not any(q.startswith("UPDATE societe SET sans_sa_le") for q, p in appels), "… et aucune société écartée 30 jours")
+
+# 08/12/2026 — cadence adaptative : un 429 allonge la pause pour la suite du passage, Retry-After respecté
+import urllib.error, urllib.request, io as _io, importlib
+I8 = importlib.reload(I8)   # les cas précédents ont remplacé lire_code par des faux
+_dormi, _n = [], {"i": 0}
+class _Rep:
+    def __init__(s, t): s.t = t
+    def read(s): return s.t.encode()
+    def __enter__(s): return s
+    def __exit__(s, *a): return False
+def _ouvrir(req, timeout=40):
+    _n["i"] += 1
+    if _n["i"] == 1:
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "30"}, _io.BytesIO(b""))
+    return _Rep("<html>ok</html>")
+_orig_open, _orig_sleep = urllib.request.urlopen, I8.time.sleep
+urllib.request.urlopen, I8.time.sleep = _ouvrir, (lambda x: _dormi.append(x))
+I8.PAUSE = 1.0
+html, code = I8.lire_code("https://stockanalysis.com/quote/vie/SULZ/financials/")
+urllib.request.urlopen, I8.time.sleep = _orig_open, _orig_sleep
+print(("  ✅" if code == 200 and html else "  ❌") + " 429 puis 200 : la page est rattrapée")
+print(("  ✅" if abs(I8.PAUSE - 1.5) < 1e-9 else "  ❌") + f" pause allongée pour la suite du passage ({I8.PAUSE} s)")
+print(("  ✅" if _dormi and _dormi[0] == 30 else "  ❌") + f" Retry-After de 30 s respecté ({_dormi})")
+if not (code == 200 and abs(I8.PAUSE - 1.5) < 1e-9 and _dormi and _dormi[0] == 30):
+    ECHECS.append("cadence adaptative")
+
 sys.exit(1 if ECHECS else 0)
