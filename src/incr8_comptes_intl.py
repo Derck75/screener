@@ -137,6 +137,7 @@ COLONNES = ["revenue", "netIncome", "ebit", "grossProfit", "cfo", "capex", "da",
 
 
 PAUSE = float(os.environ.get("PAUSE_SA", "1.0"))
+PAUSE_MAX = 4.0   # plafond de la pause adaptative entre deux pages (voir lire_code)
 
 
 def lire(url, s=None):
@@ -154,6 +155,11 @@ def lire_code(url, s=None):
     # plus de deux requetes par seconde : 270 refus sur une tranche de 150, et
     # seules 35 societes lues. Une attente croissante rattrape ces refus au
     # lieu de perdre la societe.
+    # 08/12/2026 — CADENCE QUI S'ADAPTE. Les refus 429 n'arrivent que sur les gros lots (plus d'une centaine de
+    # pages : 29/11, 30/11, 03/12, 04/12, 08/12), jamais sur la tranche courante d'une soixantaine — un plafond de
+    # débit, pas un changement de protection (aucun 403 en quarante passages). Au premier refus, la pause entre
+    # deux pages s'allonge pour le reste du passage (x 1,5, jusqu'à 4 s), et un Retry-After servi est respecté.
+    global PAUSE
     for essai in range(3):
         try:
             with urllib.request.urlopen(req, timeout=40) as r:
@@ -162,7 +168,19 @@ def lire_code(url, s=None):
             if e.code == 429:
                 if s:
                     s.compte("429_rattrape")
-                time.sleep(8 * (essai + 1))
+                if PAUSE < PAUSE_MAX:
+                    PAUSE = min(PAUSE * 1.5, PAUSE_MAX)
+                    print(f"  429 : pause entre pages portée à {PAUSE:.1f} s pour la suite du passage")
+                    if s:
+                        s.compte("pause_allongee")
+                attente = 8 * (essai + 1)
+                try:
+                    ra = int(e.headers.get("Retry-After", "0") or 0)
+                    if 0 < ra <= 120:
+                        attente = max(attente, ra)
+                except (TypeError, ValueError):
+                    pass
+                time.sleep(attente)
                 continue
             if s and e.code != 404:
                 s.erreur(f"http_{e.code}", url[-50:])
