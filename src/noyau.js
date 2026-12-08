@@ -9,11 +9,11 @@
    Aucune de ces fonctions n'appelle fetch, KV, env ni await (verifie a la
    generation).
 
-   Source : worker.js — worker w319 — empreinte 59cb47a903f3
-   27 declarations, dont 21 exportees.
+   Source : worker.js — worker w324 — empreinte 65318ea93a3f
+   29 declarations, dont 21 exportees.
    ════════════════════════════════════════════════════════════════════════ */
 
-export const NOYAU_SOURCE = {"worker":"w319","empreinte":"59cb47a903f3"};
+export const NOYAU_SOURCE = {"worker":"w324","empreinte":"65318ea93a3f"};
 
 const TERMINAL_G = 0.025;
 
@@ -1142,36 +1142,55 @@ const EPV_TAUX_OBSTACLE = 0.10;
 
 const EPV_MIN_EXERCICES = 5;
 
+const EPV_FENETRE = 5;
+
+const EPV_METHODE = "w324-marge5";
+
 function ancrageEPV(der, px) {
   const o = { ko: null };
   const ans = (der && der.annees) || [];
   if (ans.length < EPV_MIN_EXERCICES) return { ko: `${ans.length} exercice(s) — un bénéfice NORMALISÉ n'a pas de sens sous ${EPV_MIN_EXERCICES}, la médiane ne neutraliserait aucun cycle` };
-  const ebits = [], taux = [];
+  const med = x => { const y = x.slice().sort((a, b) => a - b); const m = y.length >> 1; return y.length % 2 ? y[m] : (y[m - 1] + y[m]) / 2; };
+  const pts = [], taux = [];
   for (const a of ans) {
     const l = der.lignes[a] || {};
-    if (Number.isFinite(l.ebit)) ebits.push(l.ebit);
-    if (Number.isFinite(l.tax) && Number.isFinite(l.pretax) && l.pretax > 0) {
-      const t = l.tax / l.pretax;
-      if (t > 0.05 && t < 0.50) taux.push(t);
-    }
+    if (Number.isFinite(l.ebit) && Number.isFinite(l.ca) && l.ca > 0) pts.push({ a, ebit: l.ebit, ca: l.ca });
+    /* w324 — le taux se lit sur `tauxImpot`, calculé par `derives` : la ligne
+       dérivée ne porte ni `tax` ni `pretax`, et l'ancienne lecture retombait
+       donc TOUJOURS sur 25 %. */
+    if (Number.isFinite(l.tauxImpot) && l.tauxImpot > 0.05 && l.tauxImpot < 0.50) taux.push({ a, t: l.tauxImpot });
   }
-  if (ebits.length < EPV_MIN_EXERCICES) return { ko: "résultat opérationnel absent sur trop d'exercices" };
-  const med = x => { const y = x.slice().sort((a, b) => a - b); const m = y.length >> 1; return y.length % 2 ? y[m] : (y[m - 1] + y[m]) / 2; };
-  const ebitN = med(ebits);
+  if (pts.length < EPV_MIN_EXERCICES) return { ko: `chiffre d'affaires ou résultat opérationnel absent sur trop d'exercices (${pts.length}) — une marge normalisée n'a pas de sens sous ${EPV_MIN_EXERCICES}` };
+  const fen = pts.slice(-EPV_FENETRE);
+  const margeN = med(fen.map(p => p.ebit / p.ca));
   /* Un pouvoir bénéficiaire NÉGATIF n'est pas une valeur basse, c'est une
      absence de pouvoir bénéficiaire. La brique se tait plutôt que de publier
      un plancher négatif qui se lirait comme une valorisation. */
-  if (ebitN <= 0) return { ko: "résultat opérationnel médian négatif — aucun pouvoir bénéficiaire à capitaliser" };
-  const tImp = taux.length >= 3 ? med(taux) : 0.25;
+  if (!(margeN > 0)) return { ko: "marge d'exploitation médiane négative sur les cinq derniers exercices — aucun pouvoir bénéficiaire à capitaliser" };
   const dern = ans[ans.length - 1], l = der.lignes[dern] || {};
+  if (!(Number.isFinite(l.ca) && l.ca > 0)) return { ko: `chiffre d'affaires de l'exercice ${dern} indisponible — le pouvoir bénéficiaire ACTUEL ne se mesure pas sans lui` };
+  const e10 = ans.filter(a => a >= dern - 9).map(a => (der.lignes[a] || {}).ebit).filter(Number.isFinite);
+  let chutes = 0;
+  for (let i = 1; i < e10.length; i++) if (e10[i - 1] > 0 && e10[i] < 0.75 * e10[i - 1]) chutes++;
+  const cyclique = chutes >= 2;
+  const caRef = cyclique ? med(fen.map(p => p.ca)) : l.ca;
+  const ebitN = margeN * caRef;
+  const t5 = taux.slice(-EPV_FENETRE).map(x => x.t);
+  const tImp = t5.length >= 3 ? med(t5) : taux.length >= 3 ? med(taux.map(x => x.t)) : 0.25;
   const actions = Number.isFinite(l.actions) && l.actions > 0 ? l.actions : null;
   if (!actions) return { ko: "nombre d'actions indisponible sur le dernier exercice" };
-  const dn = Number.isFinite(l.dn) ? l.dn : 0;
+  let dn = Number.isFinite(l.dn) ? l.dn : 0, flottant = null;
+  if (l.flottantSource === "saisi" && Number.isFinite(l.flottant) && l.flottant > 0 && Number.isFinite(l.dette) && Number.isFinite(l.dn)) {
+    const tresor = l.dette - l.dn;
+    if (tresor > 0) { dn = l.dette - Math.max(0, tresor - l.flottant); flottant = l.flottant; }
+  }
   const vEnt = (ebitN * (1 - tImp)) / EPV_TAUX_OBSTACLE;
   const vAct = (vEnt - dn) / actions;
   if (!Number.isFinite(vAct) || vAct <= 0) return { ko: "dette nette supérieure au pouvoir bénéficiaire capitalisé — aucune valeur revenant aux actionnaires à croissance nulle" };
   o.valeur = vAct; o.ebitNormalise = ebitN; o.tauxImpot = tImp; o.detteNette = dn;
-  o.tauxObstacle = EPV_TAUX_OBSTACLE; o.exercices = ebits.length;
+  o.tauxObstacle = EPV_TAUX_OBSTACLE; o.exercices = fen.length; o.methode = EPV_METHODE;
+  o.margeNormalisee = margeN; o.caRetenu = caRef; o.cyclique = cyclique; o.chutesEbit = chutes; o.exerciceCA = dern;
+  o.flottantDeduit = flottant;
   const cours = px && Number.isFinite(px.cours) ? px.cours : null;
   if (cours && cours > 0) {
     o.partCroissance = 1 - vAct / cours;
