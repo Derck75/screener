@@ -237,6 +237,8 @@ export function choisirEcriture(nouveau, ancien) {
 const EDGAR_VALIDITE_J = 7;
 const SA_VALIDITE_J = 30;
 const SA_ECHEC_J = 3;
+/* Lecture StockAnalysis refusée faute de référence (ni comptes Yahoo ni saisie au passage) : pas une panne de la source. */
+export const saSansReference = x => !!(x && x.statut !== 'OK' && Array.isArray(x.references) && !x.references.length);
 const ESEF_PASSAGES_MAX = 12;
 
 async function edgar(W, kv, e, B, force) {
@@ -290,12 +292,15 @@ async function stockanalysis(W, kv, e, B, force) {
     /* Une lecture en ÉCHEC ne se garde pas trente jours : une page momentanément
        refusée figerait l'absence pour un mois. Elle se retente après trois. */
     const validite = cur && cur.statut === 'OK' ? SA_VALIDITE_J : SA_ECHEC_J;
-    if (!force && cur && cur.horodatage && ageJours(cur.horodatage) <= validite) { compte(B, 'sa_a_jour'); return; }
+    /* Une lecture refusée FAUTE DE RÉFÉRENCE (ni Yahoo ni saisie au moment du passage : candidate toute neuve) se retente
+       dès le passage suivant — la référence arrive en quelques heures, l'attente de trois jours ne protège ici de rien. */
+    if (!force && cur && cur.horodatage && !saSansReference(cur) && ageJours(cur.horodatage) <= validite) { compte(B, 'sa_a_jour'); return; }
     W.reinitialiserCompteur();
     const r = await W.construireSA(e, kv);
     const ch = choisirEcriture(r, cur);
     await kv.put('sa:' + e.yahoo, JSON.stringify(ch.valeur), { expirationTtl: 5184000 });
-    compte(B, r && r.statut === 'OK' ? 'sa_ecrits' : ch.conserve ? 'sa_ko_conserve' : 'sa_ko');
+    /* sans référence : la source a répondu, rien ne permettait de la vérifier — ni panne, ni échec (santé du worker) */
+    compte(B, r && r.statut === 'OK' ? 'sa_ecrits' : ch.conserve ? 'sa_ko_conserve' : saSansReference(r) ? 'sa_attente' : 'sa_ko');
     await attendre(Number(ENV.PAUSE_SA_MS ?? 1200));   // courtoisie envers la source
   } catch (err) { compte(B, 'sa_erreurs'); erreur(B, 'sa', e.yahoo, err); }
 }
