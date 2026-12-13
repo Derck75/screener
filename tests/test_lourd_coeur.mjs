@@ -21,5 +21,10 @@ ch = L.choisirEcriture({ statut: 'OK', series: { revenue: { 2025: 2 } } }, ancie
 ok(!ch.conserve && ch.valeur.series.revenue[2025] === 2, 'relecture OK : nouvelle donnée écrite');
 ch = L.choisirEcriture({ statut: 'KO', erreur: 'x' }, { statut: 'KO' });
 ok(!ch.conserve && ch.valeur.statut === 'KO', 'aucune donnée valide avant : l\'échec s\'écrit (et se retente à 3 jours)');
+// 13/12/2026 — une lecture StockAnalysis sans référence (candidate neuve) n'est ni une panne ni un échec : retentée au passage suivant
+ok(L.saSansReference({ statut: 'KO', references: [], validation: { verdict: 'impossible' } }), 'KO sans aucune référence : en attente de référence');
+ok(!L.saSansReference({ statut: 'KO', references: ['Yahoo'] }), 'KO avec une référence : vrai échec de calibration');
+ok(!L.saSansReference({ statut: 'KO', erreur: 'HTTP 403' }), 'pages illisibles (aucune validation) : vrai échec');
+ok(!L.saSansReference({ statut: 'OK', references: [] }), 'lecture écrite : rien en attente');
 console.log(ko ? `${ko} échec(s)` : 'lecture du cœur conforme');
 process.exit(ko ? 1 : 0);
