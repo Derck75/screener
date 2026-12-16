@@ -15,6 +15,10 @@ concurrency:
   group: screener-ecriture
   cancel-in-progress: false
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+
 jobs:
   lei:
     runs-on: ubuntu-24.04
@@ -31,4 +35,6 @@ jobs:
           CF_DB: ${{ secrets.CF_D1_SCREENER_ID }}
           CF_TOKEN: ${{ secrets.CF_API_TOKEN }}
           PLAFOND_ECRITURES: "70000"
-        run: python src/incr13_lei.py --lot "${{ inputs.lot || '300' }}"
+          # Entrée libre passée par l'environnement, jamais recopiée dans la commande (injection)
+          LOT: ${{ inputs.lot }}
+        run: python src/incr13_lei.py --lot "${LOT:-300}"

@@ -29,6 +29,10 @@ concurrency:
   group: screener-intl
   cancel-in-progress: false
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+
 jobs:
   secteurs:
     runs-on: ubuntu-24.04
@@ -47,8 +51,11 @@ jobs:
           PLAFOND_ECRITURES: "70000"
           PAUSE_SA: ${{ inputs.pause || '1.0' }}
           PYTHONUNBUFFERED: "1"
+          # Entrées libres passées par l'environnement, jamais recopiées dans la commande (injection)
+          SONDER: ${{ inputs.sonder }}
+          TAILLE: ${{ inputs.taille }}
         run: >
           python src/incr11_secteur_intl.py
-          --sonder "${{ inputs.sonder }}"
-          --taille ${{ inputs.taille || 200 }}
+          --sonder "$SONDER"
+          --taille "${TAILLE:-200}"
           ${{ inputs.retraduire == 'oui' && '--retraduire' || '' }}

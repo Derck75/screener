@@ -34,6 +34,10 @@ concurrency:
   group: screener-intl
   cancel-in-progress: false
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+
 jobs:
   comptes:
     runs-on: ubuntu-24.04
@@ -52,9 +56,14 @@ jobs:
           PLAFOND_ECRITURES: "70000"
           PAUSE_SA: ${{ inputs.pause || '1.0' }}
           PYTHONUNBUFFERED: "1"
+          # Entrées libres passées par l'environnement, jamais recopiées dans la commande (injection)
+          SONDER: ${{ inputs.sonder }}
+          TRANCHE: ${{ inputs.tranche }}
+          TAILLE: ${{ inputs.taille }}
+          PLACES: ${{ inputs.places }}
         run: >
           python src/incr8_comptes_intl.py
-          --sonder "${{ inputs.sonder }}"
-          --tranche ${{ inputs.tranche || 0 }}
-          --taille ${{ inputs.taille || 80 }}
-          --places "${{ inputs.places }}"
+          --sonder "$SONDER"
+          --tranche "${TRANCHE:-0}"
+          --taille "${TAILLE:-80}"
+          --places "$PLACES"

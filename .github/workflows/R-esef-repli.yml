@@ -16,6 +16,11 @@ concurrency:
   group: screener-ecriture
   cancel-in-progress: false
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+  actions: read  # lecture des passages précédents (gh api …/runs)
+
 jobs:
   # 08/12/2026 — HORAIRE TENU PAR CLOUDFLARE. Le `schedule` de GitHub part avec 8 à 23 h de retard sur
   # les tâches quotidiennes (mesuré sur dix passages) ; le worker lance ce workflow à l'heure (DECLENCHEURS).
