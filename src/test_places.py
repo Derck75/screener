@@ -61,5 +61,16 @@ for code, (suf, pays, _, devise, _) in U.PLACES.items():
        and devise in U.EN_EUR, f"place {code} ({suf}) servie par tous les etages")
 ok(SA_CODE.get(".AX") == "asx" and SA_CODE.get(".HK") == "hkg", "Australie et Hong Kong")
 
+ok(P.est_cdr("ROG.TO", "CA77509N1069", "CH"), "Roche a Toronto : certificat canadien")
+ok(not P.est_cdr("CSU.TO", "CA21037X1006", "CA"), "Constellation : vraie canadienne")
+ok(not P.est_cdr("ROG.TO", "CA77509N1069", None), "siege non lu : rien decide")
+ok(not P.est_cdr("ROG.SW", "CH0012032048", "CH"), "hors Toronto : jamais un certificat")
+
+import incr3_univers_us as U3  # noqa: E402
+ok(U3.derive("PCG-PC", {"PCG", "PCG-PC"}) and U3.derive("PEW-WT", {"PEW", "PEW-WT"}), "preferentielle et bon ecartes")
+ok(U3.derive("MKLYU", {"MKLY", "MKLYU"}) and U3.derive("RAINW", {"RAIN", "RAINW"}), "unite et bon de SPAC ecartes")
+ok(not U3.derive("SNOW", {"SNOW"}) and not U3.derive("BRK-B", {"BRK-A", "BRK-B"}), "SNOW seule et BRK-B gardees")
+ok(not U3.derive("GOOGL", {"GOOG", "GOOGL"}) and not U3.derive("FOXA", {"FOX", "FOXA"}), "classes d'actions gardees")
+
 print(f"\n{ko} echec(s)")
 sys.exit(1 if ko else 0)

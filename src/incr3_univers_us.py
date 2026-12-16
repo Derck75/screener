@@ -42,6 +42,26 @@ CANARI_TICKER = "AAPL"
 
 RUN_TS = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
+# 16/12/2026 — LIGNES QUI NE SONT PAS DES ACTIONS ORDINAIRES. Le fichier SEC
+# rend une ligne par titre coté : préférentielles (PCG-PC), bons de
+# souscription (PEW-WT, RAINW), unités et droits de SPAC (MKLYU). Elles
+# n'ont jamais de comptes (l'action ordinaire du même CIK les porte), mais
+# elles gonflaient l'univers (~13 200 lignes pour ~8 800 sociétés chiffrées)
+# et la recherche de titres de l'application. Une ligne n'est écartée que si
+# l'action ordinaire du MÊME CIK est présente : SNOW, ROAD ou une société
+# dont seul le bon serait coté ne sont jamais touchés. Les classes d'actions
+# (BRK-B, FOXA, GOOGL) restent.
+import re as _re
+SUFFIXES_DERIVES = _re.compile(r"^(-P[A-Z]{0,2}|-WT|-WS|-W|-U|-UN|-R|-RT|W|WS|U|R|RT)$")
+
+
+def derive(ticker, tickers_du_cik):
+    """Vrai si `ticker` est un titre dérivé d'une autre ligne du même CIK."""
+    for base in tickers_du_cik:
+        if base != ticker and ticker.startswith(base) and SUFFIXES_DERIVES.match(ticker[len(base):]):
+            return True
+    return False
+
 
 def d1(sql, params=None):
     r = requests.post(
@@ -127,7 +147,14 @@ def main():
         retenues[ty] = {"cik": cik, "nom": (e.get("name") or "").strip(),
                         "place": place}
 
-    print(f"{len(retenues)} societes retenues, {hors_place} ecartees (place)")
+    par_cik = {}
+    for t, e in retenues.items():
+        par_cik.setdefault(e["cik"], set()).add(t)
+    derives = sorted(t for t, e in retenues.items() if e["cik"] and derive(t, par_cik[e["cik"]]))
+    for t in derives:
+        del retenues[t]
+    print(f"{len(retenues)} societes retenues, {hors_place} ecartees (place), "
+          f"{len(derives)} titres derives ecartes (ex. {', '.join(derives[:5])})")
     print("places rencontrees : " + ", ".join(
         f"{p} {n}" for p, n in sorted(places_vues.items(), key=lambda x: -x[1])[:8]))
 
@@ -172,6 +199,19 @@ def main():
         if ecrites % 1000 == 0 or ecrites == len(rangs):
             print(f"  ecrit {ecrites}/{len(rangs)}")
 
+    # Les titres dérivés déjà en base sont retirés, sauf s'ils portent quoi que
+    # ce soit (comptes, métriques, VanEck, suivi du serveur) : on ne détruit
+    # jamais une donnée, seulement une ligne vide.
+    retires = 0
+    for i in range(0, len(derives), 90):
+        lot = derives[i:i + 90]
+        r = d1("DELETE FROM societe WHERE ticker IN (" + ", ".join("?" * len(lot)) + ") "
+               "AND vaneck IS NULL AND COALESCE(suivi_serveur, 0) = 0 "
+               "AND NOT EXISTS (SELECT 1 FROM comptes2 c WHERE c.ticker = societe.ticker) "
+               "AND NOT EXISTS (SELECT 1 FROM metriques m WHERE m.ticker = societe.ticker)", lot)
+        retires += ((r[0].get("meta") or {}).get("changes") or 0) if r else 0
+    print(f"titres derives retires de la base : {retires}")
+
     tot = d1("SELECT COUNT(*) AS n FROM societe")[0]["results"][0]["n"]
     cik_ok = d1("SELECT COUNT(*) AS n FROM societe WHERE cik IS NOT NULL")[0]["results"][0]["n"]
     ve_cik = d1("SELECT COUNT(*) AS n FROM societe "
@@ -185,8 +225,10 @@ def main():
     print(f"VanEck US sans CIK    : {ve_cik}")
 
     journal("OK", ecrites, "VERT",
-            f"{ecrites} societes SEC, univers {tot}, {cik_ok} CIK, {ve_cik} VanEck US orphelins",
-            {"retenues": len(retenues), "hors_place": hors_place, "univers": tot})
+            f"{ecrites} societes SEC, univers {tot}, {cik_ok} CIK, {ve_cik} VanEck US orphelins, "
+            f"{retires} titres derives retires",
+            {"retenues": len(retenues), "hors_place": hors_place, "univers": tot,
+             "derives": len(derives), "derives_retires": retires})
     print("OK")
 
 

@@ -248,6 +248,17 @@ def main():
     print("OK")
 
 
+def est_cdr(ticker, isin, pays_siege):
+    """16/12/2026 — CERTIFICAT CANADIEN (CDR). Toronto cote des certificats de
+    Roche, Novartis, Nestle, UBS, Goldman Sachs, Honeywell... : ISIN canadien
+    (CA, celui de l'emetteur du certificat), siege a l'etranger. Leur ISIN
+    differe de celui de l'action : le regroupement par ISIN ne les voit pas, et
+    le certificat etait valorise au cours du certificat. Une vraie canadienne a
+    son siege au Canada ; un siege non lu ne decide rien."""
+    return (suffixe(ticker) == ".TO" and bool(isin) and isin[:2] == "CA"
+            and bool(pays_siege) and pays_siege != "CA")
+
+
 def secondaires(s):
     """Un ISIN, une societe. Garde la cotation de la place du pays emetteur."""
     lignes = d1(
@@ -290,6 +301,19 @@ def secondaires(s):
             s.compte("secondaire_marquee")
         print(f"  ISIN {isin[:2]}… : {garde['ticker']} retenue, "
               f"{', '.join(x['ticker'] for x in autres)} secondaire(s)")
+    cdr = d1("SELECT ticker, isin, pays_siege FROM societe WHERE ticker LIKE '%.TO' "
+             "AND isin LIKE 'CA%' AND pays_siege IS NOT NULL AND pays_siege != 'CA' "
+             "AND instr(COALESCE(origine, ''), 'secondaire') = 0")[0]["results"]
+    for l in cdr:
+        if not est_cdr(l["ticker"], l["isin"], l["pays_siege"]):
+            continue
+        d1("UPDATE societe SET origine = COALESCE(origine, '') || ',secondaire' "
+           "WHERE ticker = ?", [l["ticker"]], lignes=1, table="societe")
+        d1("DELETE FROM comptes2 WHERE ticker = ?", [l["ticker"]])
+        d1("DELETE FROM metriques WHERE ticker = ?", [l["ticker"]])
+        marquees += 1
+        s.compte("certificat_canadien")
+        print(f"  certificat canadien : {l['ticker']} (siege {l['pays_siege']}) secondaire")
     return marquees
 
 
