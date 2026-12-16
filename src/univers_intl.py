@@ -562,10 +562,11 @@ def ecrire(lignes):
     # sous leur vrai ticker (« BA.L »), et l'increment 8 relira leurs comptes.
     for table in ("comptes2", "metriques", "societe"):
         r = sql(f"DELETE FROM {table} WHERE ticker LIKE '%-.%'")
-    # Budget : `societe` porte 1 index, donc 2 ecritures par ligne.
+    # Budget : `societe` porte 3 index (cle, univers, nom depuis le 16/12/2026),
+    # donc 4 ecritures par ligne.
     deja = sql("SELECT COALESCE(SUM(lignes_ecrites),0) AS n FROM runs "
                "WHERE debut >= date('now')")[0]["n"] or 0
-    cout = len(lignes) * 2
+    cout = len(lignes) * 4
     plafond = int(os.environ.get("PLAFOND_ECRITURES", "70000"))
     print(f"  budget : {deja} deja ecrites, {cout} prevues, plafond {plafond}")
     if deja + cout > plafond:
