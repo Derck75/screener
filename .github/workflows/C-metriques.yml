@@ -25,6 +25,10 @@ concurrency:
   group: screener-metriques
   cancel-in-progress: false
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+
 jobs:
   garde:
     runs-on: ubuntu-24.04

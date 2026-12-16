@@ -21,6 +21,10 @@ concurrency:
   group: screener-intl
   cancel-in-progress: false
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+
 jobs:
   univers:
     runs-on: ubuntu-24.04
@@ -37,7 +41,9 @@ jobs:
           CF_TOKEN: ${{ secrets.CF_API_TOKEN }}
           PLAFOND_ECRITURES: "70000"
           PYTHONUNBUFFERED: "1"
+          # Entrée libre passée par l'environnement, jamais recopiée dans la commande (injection)
+          CAP_MIN: ${{ inputs.cap_min }}
         run: >
           python src/univers_intl.py --d1
           ${{ (github.event_name == 'schedule' || inputs.ecrire == 'oui') && '--ecrire' || '' }}
-          --cap-min ${{ inputs.cap_min || 300000000 }}
+          --cap-min "${CAP_MIN:-300000000}"

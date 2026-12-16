@@ -14,6 +14,10 @@ on:
         description: "URL publique à sonder (lecture seule, 4 000 premiers caractères) — jamais une ligne détenue"
         default: ""
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+
 jobs:
   diagnostic:
     runs-on: ubuntu-24.04

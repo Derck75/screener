@@ -9,6 +9,10 @@ on:
       - 'tests/**'
       - 'outils/**'
 
+# Moindre privilège : le jeton du workflow ne peut rien écrire dans le dépôt (dépôt public)
+permissions:
+  contents: read
+
 jobs:
   tests:
     runs-on: ubuntu-24.04
