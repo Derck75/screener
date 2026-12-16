@@ -82,8 +82,8 @@ jobs:
       matrix:
         exercice: ${{ fromJSON(needs.fenetre.outputs.annees) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pip install requests
@@ -104,8 +104,8 @@ jobs:
     # le filet GitHub qui s'abstient (garde) n'a pas d'état à écrire
     if: always() && needs.garde.outputs.faire == 'true'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pip install requests

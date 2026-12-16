@@ -37,7 +37,7 @@ jobs:
     outputs:
       faire: ${{ steps.g.outputs.faire }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           sparse-checkout: src
       - id: g
@@ -68,8 +68,8 @@ jobs:
     if: needs.garde.outputs.faire == 'true'
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pip install requests
