@@ -59,6 +59,8 @@ LISTES_INTL = [
     ("tokyo-stock-exchange", ".T"),
     ("korea-stock-exchange", ".KS"), ("taiwan-stock-exchange", ".TW"),
     ("toronto-stock-exchange", ".TO"),
+    # 16/12/2026 : Australie et Hong Kong entrent dans l'univers (univers_intl).
+    ("australian-securities-exchange", ".AX"), ("hong-kong-stock-exchange", ".HK"),
 ]
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")

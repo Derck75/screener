@@ -1,7 +1,9 @@
 # Screener mondial — entrepôt D1 d'un serveur d'analyse d'actions
 
-Ce dépôt alimente une base Cloudflare D1 (`screener`) d'environ 5 700 sociétés
-cotées sur 26 places, et calcule pour chacune la rentabilité du capital, un
+Ce dépôt alimente une base Cloudflare D1 (`screener`) d'environ 13 200 lignes
+(dont ~8 000 sociétés chiffrées : actions ordinaires des États-Unis, d'Europe,
+du Japon, de Corée, de Taïwan, du Canada, et depuis le 16/12/2026 d'Australie
+et de Hong Kong, au-dessus de 300 M€ hors États-Unis), et calcule pour chacune la rentabilité du capital, un
 verdict de moat et trois regards de cherté. Le serveur d'analyse (worker
 `donnees-portefeuille`, non public) interroge cette base par son outil
 `screener`.
