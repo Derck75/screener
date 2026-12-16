@@ -14,6 +14,8 @@
 
 CREATE TABLE IF NOT EXISTS societe (ticker TEXT PRIMARY KEY, cik TEXT, isin TEXT, nom TEXT, pays_siege TEXT, place TEXT, devise TEXT, secteur TEXT, capitalisation REAL, eligible_pea INTEGER, source_eligibilite TEXT, vaneck TEXT, vaneck_sorti_le TEXT, suivi_serveur INTEGER DEFAULT 0, maj TEXT, ticker_bbg TEXT, vaneck_vu_le TEXT, origine TEXT, statut_serveur TEXT, comptes_maj TEXT);
 CREATE INDEX IF NOT EXISTS idx_soc_univers ON societe (vaneck, eligible_pea, capitalisation);
+-- 16/12/2026 : recherche de titres du serveur (w366) par le debut du nom, sans lire toute la table.
+CREATE INDEX IF NOT EXISTS idx_soc_nom ON societe (lower(nom));
 
 CREATE TABLE IF NOT EXISTS comptes2 (ticker TEXT, exercice INTEGER, revenue REAL, netIncome REAL, ebit REAL, grossProfit REAL, cfo REAL, capex REAL, da REAL, ebitda REAL, sbc REAL, tax REAL, pretax REAL, amortAcq REAL, assets REAL, ppe REAL, intangTot REAL, intangExGW REAL, goodwill REAL, receivables REAL, inventory REAL, payables REAL, currentLiab REAL, debt REAL, cash REAL, equity REAL, shares REAL, deferredRev REAL, deferredRevNC REAL, flottant REAL, source TEXT, clot TEXT, PRIMARY KEY (ticker, exercice));
 
