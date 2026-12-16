@@ -44,7 +44,8 @@ INDEX = "https://stockanalysis.com/list/"
 EN_EUR = {"EUR": 1.0, "SEK": 0.090, "NOK": 0.085, "DKK": 0.134,
           "CHF": 1.07, "GBP": 1.17, "JPY": 0.0058, "PLN": 0.235,
           "CZK": 0.040, "HUF": 0.0026, "ISK": 0.0068,
-          "KRW": 0.00063, "TWD": 0.027, "CAD": 0.63}
+          "KRW": 0.00063, "TWD": 0.027, "CAD": 0.63,
+          "AUD": 0.60, "HKD": 0.118}
 
 # Bandes de taille, en euros. Elles ne filtrent pas : elles ETIQUETTENT, pour
 # que la couverture des donnees se mesure bande par bande. C'est ce qui dira
@@ -85,6 +86,14 @@ PLACES = {
     "kos": (".KS", "KR", False, "KRW", ["korea-stock-exchange"]),
     "twn": (".TW", "TW", False, "TWD", ["taiwan-stock-exchange"]),
     "tor": (".TO", "CA", False, "CAD", ["toronto-stock-exchange"]),
+    # 16/12/2026 — AUSTRALIE ET HONG KONG : absentes jusqu'ici (seules 3 lignes
+    # VanEck chacune), alors que CSL, Cochlear, REA, Tencent, AIA ou HKEX sont
+    # des candidates quality-growth achetables sur un CTO. Mesure depuis GitHub
+    # (diag_places.py) : listes servies et paginees (500 lignes, capitalisation
+    # lue), comptes CSL et 0700 lus sur cinq exercices. Codes StockAnalysis,
+    # pays et devises deja connus de places.py et de l'etage valorisation.
+    "asx": (".AX", "AU", False, "AUD", ["australian-securities-exchange"]),
+    "hkg": (".HK", "HK", False, "HKD", ["hong-kong-stock-exchange"]),
 }
 # PLACES MIXTES (audit C1) — Xetra, Vienne, Prague et SIX cotent en nombre
 # des societes etrangeres. Deux consequences :

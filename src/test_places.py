@@ -48,5 +48,18 @@ ok(P.decider(None, None) == (None, None, None, False), "rien lu : aucune decisio
 
 ok(V.vers_yahoo("BA/ LN") == "BA.L" and V.vers_yahoo("BF/B") == "BF-B", "Bloomberg : barre finale / classe")
 
+# COHERENCE ENTRE ETAGES (16/12/2026) — une place ajoutee a l'univers doit
+# l'etre aussi aux comptes (SA_CODE), au pays de place, aux cours (incr6) et a
+# la conversion en euros ; sinon elle entre en base et reste sans comptes ni
+# cours, invisible au tri, sans un message.
+import univers_intl as U  # noqa: E402
+import incr6_prix as PX  # noqa: E402
+from places import PAYS_PLACE  # noqa: E402
+listes_px = {suf for _, suf in PX.LISTES_INTL}
+for code, (suf, pays, _, devise, _) in U.PLACES.items():
+    ok(suf in SA_CODE and PAYS_PLACE.get(suf) == pays and suf in listes_px
+       and devise in U.EN_EUR, f"place {code} ({suf}) servie par tous les etages")
+ok(SA_CODE.get(".AX") == "asx" and SA_CODE.get(".HK") == "hkg", "Australie et Hong Kong")
+
 print(f"\n{ko} echec(s)")
 sys.exit(1 if ko else 0)

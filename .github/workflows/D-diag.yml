@@ -10,6 +10,10 @@ on:
         description: "Yahoo fundamentals-timeseries avec cookie + crumb (lecture seule)"
         type: boolean
         default: false
+      places:
+        description: "Places absentes du screener : listes et comptes StockAnalysis (lecture seule)"
+        type: boolean
+        default: false
       sonde:
         description: "URL publique à sonder (lecture seule, 4 000 premiers caractères) — jamais une ligne détenue"
         default: ""
@@ -34,6 +38,11 @@ jobs:
       - name: Yahoo timeseries (lecture seule)
         if: ${{ inputs.yahoo_ts == true }}
         run: python src/diag_yahoo_ts.py
+      - name: Places absentes (lecture seule)
+        if: ${{ inputs.places == true }}
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python src/diag_places.py
       - name: Sonde d'URL (lecture seule)
         if: ${{ inputs.sonde != '' }}
         env:
@@ -45,7 +54,7 @@ jobs:
           curl -sS -m 30 -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" -o /tmp/r -w "HTTP %{http_code} · %{size_download} octets · %{content_type}\n" "$URL" || true
           head -c 4000 /tmp/r; echo
       - name: Diagnostic lecture seule
-        if: ${{ inputs.sources != true && inputs.sonde == '' && inputs.yahoo_ts != true }}
+        if: ${{ inputs.sources != true && inputs.sonde == '' && inputs.yahoo_ts != true && inputs.places != true }}
         env:
           PYTHONUNBUFFERED: "1"
           CF_ACCOUNT: ${{ secrets.CF_ACCOUNT_ID }}
