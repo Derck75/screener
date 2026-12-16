@@ -101,12 +101,12 @@ export const BCE = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xm
 // quelques pour cent pres, jamais il ne valorise au centime.
 export const EUR_PAR_UNITE_REPLI = { EUR: 1, USD: 0.92, GBP: 1.17, CHF: 1.07, SEK: 0.090,
   NOK: 0.085, DKK: 0.134, JPY: 0.0058, PLN: 0.235, CZK: 0.040, HUF: 0.0026, ISK: 0.0068,
-  KRW: 0.00063, TWD: 0.027, CAD: 0.63, AUD: 0.60, HKD: 0.118 };
+  KRW: 0.00063, TWD: 0.027, CAD: 0.63, AUD: 0.60, HKD: 0.118, ZAR: 0.051 };
 
 // Devise de COTATION par place (suffixe Yahoo).
 export const DEVISE_PLACE = { "": "USD", ".L": "GBP", ".SW": "CHF", ".ST": "SEK", ".CO": "DKK",
   ".OL": "NOK", ".IC": "ISK", ".WA": "PLN", ".PR": "CZK", ".BD": "HUF", ".T": "JPY",
-  ".KS": "KRW", ".TW": "TWD", ".TO": "CAD", ".AX": "AUD", ".HK": "HKD" };
+  ".KS": "KRW", ".TW": "TWD", ".TO": "CAD", ".AX": "AUD", ".HK": "HKD", ".JO": "ZAR" };
 export const devisePlace = t => DEVISE_PLACE[t.includes(".") ? "." + t.split(".").pop() : ""] || "EUR";
 
 const S = { compteurs: {}, erreurs: {} };

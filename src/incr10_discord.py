@@ -273,7 +273,7 @@ def pc(x):
 
 DEVISE_PLACE = {"": "$", ".L": "GBp", ".SW": "CHF", ".ST": "SEK", ".CO": "DKK", ".OL": "NOK", ".IC": "ISK",
                 ".WA": "PLN", ".PR": "CZK", ".BD": "HUF", ".T": "¥", ".KS": "KRW", ".TW": "TWD", ".TO": "CAD",
-                ".AX": "AUD", ".HK": "HKD"}
+                ".AX": "AUD", ".HK": "HKD", ".JO": "ZAR"}
 
 
 def juste_valeur(c):

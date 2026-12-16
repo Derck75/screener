@@ -28,6 +28,8 @@ SA_CODE = {
     # Places des lignes VanEck internationales (MOTI) : sans elles, ces
     # societes etaient inscrites mais ne recevaient jamais de comptes.
     ".AX": "asx", ".HK": "hkg",
+    # 16/12/2026 : Johannesburg (comptes Naspers lus par diag_places).
+    ".JO": "jse",
 }
 
 # Suffixe Yahoo -> pays de la PLACE (pas du siege).
@@ -37,7 +39,7 @@ PAYS_PLACE = {
     ".ST": "SE", ".CO": "DK", ".HE": "FI", ".OL": "NO", ".IC": "IS",
     ".WA": "PL", ".PR": "CZ", ".BD": "HU", ".L": "GB", ".SW": "CH",
     ".T": "JP", ".KS": "KR", ".TW": "TW", ".TO": "CA", ".AX": "AU",
-    ".HK": "HK",
+    ".HK": "HK", ".JO": "ZA",
 }
 
 # PLACES MIXTES — elles cotent en nombre des societes etrangeres (Xetra,

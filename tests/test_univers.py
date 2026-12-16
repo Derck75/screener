@@ -8,17 +8,18 @@ def table(lignes):
 pages = {
  "euronext-amsterdam": table([("ASML","ASML Holding N.V.","250B"), ("SHELL","Shell plc","180B")]),
  "deutsche-boerse-xetra": table([("SAP","SAP SE","250B"), ("NESR","Nestlé S.A.","200B"), ("ASME","ASML Holding N.V.","250B"), ("EBO","Erste Group Bank AG","20B")]),
- "six-swiss-exchange": table([("NESN","Nestlé S.A.","200B")]),
+ "six-swiss-exchange": table([("NESN","Nestlé S.A.","200B"), ("ROG","Roche Holding AG","200B")]),
+ "toronto-stock-exchange": table([("ROG","Roche Holding AG","300B"), ("CSU","Constellation Software Inc.","90B")]),
  "vienna-stock-exchange": table([("EBS","Erste Group Bank AG","20B")]),
  "prague-stock-exchange": table([("ERBAG","Erste Group Bank AG","20B")]),
  "london-stock-exchange": table([("BA.","BAE Systems plc","60B"), ("SHEL","Shell plc","180B")]),
 }
-U.decouvrir_chemins = lambda *a: {"ams":"euronext-amsterdam","etr":"deutsche-boerse-xetra","swx":"six-swiss-exchange","vie":"vienna-stock-exchange","pra":"prague-stock-exchange","lon":"london-stock-exchange"}
+U.decouvrir_chemins = lambda *a: {"ams":"euronext-amsterdam","etr":"deutsche-boerse-xetra","swx":"six-swiss-exchange","vie":"vienna-stock-exchange","pra":"prague-stock-exchange","lon":"london-stock-exchange","tor":"toronto-stock-exchange"}
 U.lire = lambda url, timeout=45: pages[url.rstrip("/").split("/")[-1]]
 U.time.sleep = lambda x: None
 retenues = []
 orig = U.main
-sys.argv = ["u", "--places", "etr,ams,swx,vie,pra,lon", "--cap-min", "0"]
+sys.argv = ["u", "--places", "tor,etr,ams,swx,vie,pra,lon", "--cap-min", "0"]
 # capter les lignes retenues via ecrire
 U.ecrire = lambda l: retenues.extend(l)
 sys.argv.append("--ecrire")
@@ -39,5 +40,8 @@ ok("ASML.AS" in t and "ASME.DE" not in t, "ASML : place d'origine avant Xetra")
 ok(t.get("NESN.SW") == (None, None), "place mixte : siège et PEA laissés vides")
 ok("SAP.DE" in t and t["SAP.DE"] == (None, None), "SAP (Xetra, mixte) : à profiler")
 ok(sum(1 for k in t if k.startswith(("EBS","ERBAG","EBO"))) == 3, "Erste sur trois places mixtes : les trois écrites, l'ISIN tranchera")
-ok("SHELL.AS" in t and "SHEL.L" not in t, "Shell : une seule ligne (profil corrigera le PEA)")
+ok("SHELL.AS" in t and "SHEL.L" in t, "Shell : Amsterdam et Londres écrites, l'ISIN GB gardera Londres (incr12)")
+ok(sum(1 for k in t if k.startswith("NESR")) == 1 and "NESN.SW" in t, "Nestlé : la ligne Xetra reste une double mixte")
+ok("ROG.SW" in t, "Roche : SIX écrite malgré le certificat de Toronto (Toronto lue en dernier)")
+ok("CSU.TO" in t and t["CSU.TO"] == ("CA", False), "Constellation : Toronto reste sa place")
 sys.exit(1 if ECHECS else 0)

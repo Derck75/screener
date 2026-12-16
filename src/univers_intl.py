@@ -45,7 +45,7 @@ EN_EUR = {"EUR": 1.0, "SEK": 0.090, "NOK": 0.085, "DKK": 0.134,
           "CHF": 1.07, "GBP": 1.17, "JPY": 0.0058, "PLN": 0.235,
           "CZK": 0.040, "HUF": 0.0026, "ISK": 0.0068,
           "KRW": 0.00063, "TWD": 0.027, "CAD": 0.63,
-          "AUD": 0.60, "HKD": 0.118}
+          "AUD": 0.60, "HKD": 0.118, "ZAR": 0.051}
 
 # Bandes de taille, en euros. Elles ne filtrent pas : elles ETIQUETTENT, pour
 # que la couverture des donnees se mesure bande par bande. C'est ce qui dira
@@ -94,6 +94,10 @@ PLACES = {
     # pays et devises deja connus de places.py et de l'etage valorisation.
     "asx": (".AX", "AU", False, "AUD", ["australian-securities-exchange"]),
     "hkg": (".HK", "HK", False, "HKD", ["hong-kong-stock-exchange"]),
+    # Johannesburg : Naspers, Capitec, Discovery... Elle cote aussi BHP, BAT,
+    # Richemont ou AB InBev : ecrites en double, l'ISIN garde leur place
+    # d'origine (increment 12).
+    "jse": (".JO", "ZA", False, "ZAR", ["johannesburg-stock-exchange"]),
 }
 # PLACES MIXTES (audit C1) — Xetra, Vienne, Prague et SIX cotent en nombre
 # des societes etrangeres. Deux consequences :
@@ -104,6 +108,7 @@ PLACES = {
 #   2. le pays de la place n'y presume RIEN : siege et eligibilite y restent
 #      vides jusqu'a la lecture du profil (increment 12, pays + ISIN).
 MIXTES = ["swx", "pra", "vie", "etr"]
+DERNIERE = "tor"
 
 # ECARTEES VOLONTAIREMENT : frankfurt, dusseldorf, hamburg, munich, stuttgart
 # dupliquent Xetra sur les memes societes ; london-stock-exchange-aim et
@@ -335,8 +340,13 @@ def main():
 
     cibles = [p.strip() for p in a.places.split(",") if p.strip()] or list(PLACES)
     # Places d'origine d'abord, places mixtes ensuite (voir MIXTES).
-    cibles = ([c for c in cibles if c not in MIXTES]
-              + [c for c in MIXTES if c in cibles])
+    # 16/12/2026 — TORONTO EN DERNIER, apres les places mixtes : elle cote des
+    # CDR (certificats canadiens) de Roche, Novartis, Nestle, UBS, Goldman... Lue
+    # avant SIX, elle prenait la place de la cotation d'origine (ROG.TO valorise
+    # au cours du certificat, ROG.SW absente). Voir la regle des doublons.
+    cibles = ([c for c in cibles if c not in MIXTES and c != DERNIERE]
+              + [c for c in MIXTES if c in cibles]
+              + [c for c in cibles if c == DERNIERE])
     print(f"UNIVERS INTERNATIONAL v4 — {'ECRITURE' if a.ecrire else 'exploration, aucune ecriture'}"
           f" · seuil {a.cap_min / 1e6:.0f} M EUR\n")
 
@@ -405,12 +415,18 @@ def main():
                 secondaires += 1          # cotation secondaire d'un deposant SEC
                 continue
             if n in vus:
-                # Deja vue sur une place d'ORIGINE : c'est celle-la qui compte.
-                # Deja vue seulement sur une AUTRE place mixte (une autrichienne
-                # a Prague et a Vienne) : on ne sait pas laquelle est la bonne
-                # sans le siege — les deux sont ecrites, et l'ISIN tranche a
-                # l'increment 12, qui marque la cotation secondaire.
-                if not (mixte and vus[n][0] in MIXTES):
+                # MEME PLACE : une autre classe de titres (preferentielles
+                # coreennes, VOW/VOW3) — la premiere, la plus grosse, suffit.
+                # PLACE MIXTE apres une place d'ORIGINE : cotation secondaire
+                # (Shell sur Xetra) — ecartee, comme avant.
+                # PARTOUT AILLEURS, les deux sont ecrites et l'ISIN tranche a
+                # l'increment 12 (place du pays emetteur). 16/12/2026 : la
+                # premiere vue gagnait en silence, et Shell et Unilever (lues a
+                # Amsterdam, comptes en 404), AstraZeneca (Stockholm), Toyota
+                # (ligne internationale de Londres) n'avaient AUCUN compte —
+                # leur cotation d'origine n'etait jamais ecrite.
+                premiere = vus[n][0]
+                if premiere == code or (mixte and premiere not in MIXTES):
                     doublons += 1
                     continue
                 mixtes_doubles += 1
@@ -436,7 +452,7 @@ def main():
             continue
         print(f"{code:5} {pays}  {len(lignes):4} lues sur {npages} page(s){tronque} · {avec_cap} avec capi · "
               f"{secondaires} secondaires · {etrangeres} etrangeres · "
-              f"{doublons} doublons · {mixtes_doubles} doubles mixtes · {retenues} retenues"
+              f"{doublons} doublons · {mixtes_doubles} doubles (ISIN a trancher) · {retenues} retenues"
               f"{'  [PEA]' if elig else ''}")
         for l in gardees[:3]:
             cap = f"{l['cap_eur'] / 1e9:.1f} Md€" if l.get("cap_eur") else "n.c."
