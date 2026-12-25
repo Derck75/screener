@@ -75,3 +75,4 @@ jobs:
           python tests/test_lei.py
           python tests/test_photo.py
           node --no-warnings tests/test_sec_etrangers.mjs
+          node --no-warnings tests/test_change.mjs
