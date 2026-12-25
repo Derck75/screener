@@ -79,7 +79,7 @@ chaque étape : une étape en échec répété y apparaît en rouge.
   Discord ne retiennent une ligne en réserve.
 - EPV, EVA, concordance, part de trésorerie, rendement FCF, PER — tous
   rapportés à la capitalisation **exprimée dans la devise des comptes** (change
-  de référence BCE du jour).
+  de référence BCE du jour ; Yahoo pour les devises que la BCE ne cote pas, dont le TWD).
 - `capi_eur` : plancher commun de taille (300 M€ par défaut dans l'outil et
   dans Discord).
 

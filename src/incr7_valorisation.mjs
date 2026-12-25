@@ -94,10 +94,14 @@ export function valeurCroissance(ca0, marge0, margeCible, g0, r, gt = TERMINAL_G
 // Ecart, en points de croissance annuelle, au-dela duquel un FCF « croit
 // nettement plus vite » que le CA et l EBIT (§11 du cadre).
 export const ECART_FCF = 10;
+const UA_YAHOO = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+/* Comptes en monnaie hyperinflationniste (IAS 29) : la hausse du chiffre d'affaires y est surtout celle
+   des prix. Un taux du jour convertirait le niveau, pas la croissance : laisse vide plutot que faux. */
+export const HYPERINFLATION = new Set(["ARS", "TRY"]);
 export const BCE = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
 
 // Euros par unite — REPLI seulement, quand la BCE ne cote pas la devise
-// (TWD) ou ne repond pas. Ordre de grandeur : il classe et convertit a
+// (TWD) et que Yahoo se tait aussi. Ordre de grandeur : il classe et convertit a
 // quelques pour cent pres, jamais il ne valorise au centime.
 export const EUR_PAR_UNITE_REPLI = { EUR: 1, USD: 0.92, GBP: 1.17, CHF: 1.07, SEK: 0.090,
   NOK: 0.085, DKK: 0.134, JPY: 0.0058, PLN: 0.235, CZK: 0.040, HUF: 0.0026, ISK: 0.0068,
@@ -143,24 +147,49 @@ async function migrer(table, colonnes) {
     if (!presentes.has(nom)) { await d1(`ALTER TABLE ${table} ADD COLUMN ${nom} ${typ}`); console.log(`  migration ${table} : ${nom}`); }
 }
 
-/* Taux BCE : euros par unite de devise. */
-export async function tauxBCE() {
-  const eur = { ...EUR_PAR_UNITE_REPLI };
+/* Euros par unite de devise. La BCE d'abord, puis Yahoo pour les devises qu'elle ne cote pas
+   (TWD : 496 societes au 25/12/2026, restees sur un taux ecrit a la main ; CLP, COP, PEN, KZT, GEL...).
+   Le repli interne ne sert plus que si les deux se taisent. `demandees` : devises presentes en base. */
+export async function tauxChange(demandees = [], lire = fetch) {
+  const eur = { ...EUR_PAR_UNITE_REPLI }, lues = new Set(["EUR"]);
   let source = "repli interne (BCE injoignable)";
   try {
-    const r = await fetch(BCE);
+    const r = await lire(BCE);
     if (r.ok) {
       const x = await r.text();
       let n = 0;
       for (const m of x.matchAll(/currency=['"]([A-Z]{3})['"]\s+rate=['"]([\d.]+)['"]/g)) {
         const v = Number(m[2]);
-        if (v > 0) { eur[m[1]] = 1 / v; n++; }
+        if (v > 0) { eur[m[1]] = 1 / v; lues.add(m[1]); n++; }
       }
       const date = (/time=['"](\d{4}-\d{2}-\d{2})['"]/.exec(x) || [])[1];
       if (n >= 10) source = `BCE du ${date || "?"} (${n} devises)`;
     }
   } catch { /* repli */ }
-  return { eur, source };
+  const parYahoo = [], muettes = [];
+  for (const d of new Set([...Object.keys(EUR_PAR_UNITE_REPLI), ...demandees])) {
+    if (lues.has(d) || !/^[A-Z]{3}$/.test(d)) continue;
+    const v = await tauxYahoo(d, lire);
+    // Un taux a plus de 35 % du repli est une erreur de cotation, pas un mouvement de change.
+    if (v && (!EUR_PAR_UNITE_REPLI[d] || Math.abs(v / EUR_PAR_UNITE_REPLI[d] - 1) <= 0.35)) { eur[d] = v; parYahoo.push(d); }
+    else muettes.push(d);
+  }
+  return { eur, source, parYahoo, muettes };
+}
+
+/* Un taux de moins de sept jours, dans la devise demandee, ou rien. */
+async function tauxYahoo(d, lire) {
+  for (const hote of ["query1", "query2"]) {
+    try {
+      const r = await lire(`https://${hote}.finance.yahoo.com/v8/finance/chart/EUR${d}=X?range=5d&interval=1d`,
+        { headers: { "User-Agent": UA_YAHOO, Accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) continue;
+      const m = (await r.json())?.chart?.result?.[0]?.meta;
+      const v = Number(m?.regularMarketPrice), age = Date.now() / 1000 - Number(m?.regularMarketTime);
+      if (v > 0 && m.currency === d && age < 7 * 86400) return 1 / v;
+    } catch { /* hote suivant */ }
+  }
+  return null;
 }
 
 const nb = v => (v === null || v === undefined || !Number.isFinite(Number(v))) ? "NULL" : String(Math.round(Number(v) * 1e6) / 1e6);
@@ -181,6 +210,7 @@ export function valoriser(l, eur, cpt) {
   const eC = eur[devC], eF = devF ? eur[devF] : eC;
   if (!(eC > 0) || !(eF > 0)) { o.n_note = `devise sans taux (${devC}/${devF})`; return o; }
   o.capi_eur = capiC * eC;
+  if (HYPERINFLATION.has(devF)) { o.n_note = `comptes en ${devF}, hyperinflation : croissance non mesurable`; return o; }
   // Capitalisation exprimee dans la devise des COMPTES.
   const capi = devF && devF !== devC ? capiC * eC / eF : capiC;
   o.devise_ecart = !devF ? "devise des comptes supposée égale à la cotation" : (devF !== devC ? `${devF}/${devC}` : null);
@@ -318,8 +348,10 @@ export async function main() {
     + "WHERE (cours IS NULL OR exclusion IS NOT NULL) AND (bande_n IS NOT NULL OR n_ratio IS NOT NULL "
     + "OR capi_eur IS NOT NULL OR croissance_implicite IS NOT NULL)", [RUN_TS]);
 
-  const { eur, source } = await tauxBCE();
-  console.log(`change : ${source}`);
+  const enBase = (await d1("SELECT DISTINCT devise_comptes d FROM societe WHERE devise_comptes IS NOT NULL"))[0].results.map(x => x.d);
+  const { eur, source, parYahoo, muettes } = await tauxChange(enBase);
+  console.log(`change : ${source} ; Yahoo : ${parYahoo.join(" ") || "aucune"} ; sans taux du jour : ${muettes.join(" ") || "aucune"}`);
+  if (muettes.length) compte("change_sans_taux_du_jour", muettes.length);
   if (/repli/.test(source)) compte("change_repli");
 
   const lignes = [];
