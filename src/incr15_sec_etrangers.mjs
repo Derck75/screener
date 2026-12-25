@@ -101,23 +101,28 @@ export async function main(dep = {}) {
   const reste = PLAFOND - deja;
 
   // Étrangers relus tous les 30 jours ; les autres (déposants américains sans comptes, coquilles) tous les 180.
-  const cibles = await q(`SELECT ticker, cik, nom FROM societe s WHERE cik IS NOT NULL AND COALESCE(sic, '') NOT IN ('6770', '6221', '6726', '6722')
-    AND NOT EXISTS (SELECT 1 FROM comptes2 c WHERE c.ticker = s.ticker AND c.source = 'frames')
+  let cibles = await q(`SELECT ticker, cik, nom FROM societe s WHERE cik IS NOT NULL AND COALESCE(sic, '') NOT IN ('6770', '6221', '6726', '6722')
     AND (sec_lu_le IS NULL OR sec_lu_le < date('now', CASE WHEN sec_lu IN ('reliee', 'seule', 'doute') THEN '-30 days' WHEN sec_lu = 'ko' THEN '-7 days' ELSE '-180 days' END))
-    ORDER BY sec_lu_le IS NOT NULL, sec_lu_le, length(ticker), ticker LIMIT ${LOT}`);
+    ORDER BY sec_lu_le IS NOT NULL, sec_lu_le, length(ticker), ticker`);
 
   // Comptes locaux, indexés par devise : une lecture de table par passage.
-  const loc = {}, noms = new Set();
+  const loc = {}, noms = new Set(), porteurs = {};
   for (const s of await q("SELECT ticker, nom, devise_comptes FROM societe WHERE cik IS NULL AND devise_comptes IS NOT NULL AND instr(COALESCE(origine, ''), 'secondaire') = 0"))
     { loc[s.ticker] = { d: s.devise_comptes, s: {}, ans: new Set() }; const c = cleNom(s.nom); if (c.length > 2) noms.add(c); }
   for (let der = ['', 0]; ;) {
     const r = await q(`SELECT ticker, exercice, source, ${COLONNES.join(', ')} FROM comptes2 WHERE (ticker, exercice) > (?, ?) ORDER BY ticker, exercice LIMIT 5000`, der);
     if (!r.length) break;
-    for (const l of r) { const t = loc[l.ticker]; if (!t) continue; t.ans.add(l.exercice); if (l.source === 'sec') continue;
+    for (const l of r) { if (l.source === 'frames' || l.source === 'sec') porteurs[l.ticker] = l.source; const t = loc[l.ticker]; if (!t) continue; t.ans.add(l.exercice); if (l.source === 'sec') continue;
       for (const c of COLONNES) if (l[c] !== null) (t.s[c] ||= {})[l.exercice] = l[c]; }
     der = [r[r.length - 1].ticker, r[r.length - 1].exercice];
   }
   const parDevise = {}; for (const [t, x] of Object.entries(loc)) (parDevise[x.d] ||= []).push([t, x]);
+
+  /* UN DÉPOSANT, UN SEUL TICKER AMÉRICAIN (Petrobras en a deux) : celui qui porte déjà ses comptes, quel que soit le lot où
+     l'autre est lu. Les comptes `frames` de l'incrément 4 priment toujours. */
+  const parCik = {};
+  for (const s of await q('SELECT ticker, cik FROM societe WHERE cik IS NOT NULL')) if (porteurs[s.ticker]) (parCik[s.cik] ||= []).push(s.ticker);
+  cibles = cibles.filter(c => !(parCik[c.cik] || []).some(t => porteurs[t] === 'frames' || t !== c.ticker)).slice(0, LOT);
 
   const vusCik = new Set();
   for (const c of cibles) {
@@ -160,6 +165,11 @@ export async function main(dep = {}) {
       }
     } catch (err) { const m = String(err && err.message || err).slice(0, 60); B.motifs[m] = (B.motifs[m] || 0) + 1; }
     B[{ reliee: 'reliees', seule: 'seules', doute: 'doutes', domestique: 'domestiques', sans_comptes: 'sans_comptes', ko: 'ko' }[etat]]++;
+    /* Reconnue après coup (la ligne locale n'avait pas encore ses comptes) : les comptes posés sous le ticker américain partent. */
+    if (!ESSAI && porteurs[c.ticker] === 'sec' && (etat === 'reliee' || etat === 'doute')) {
+      await q("DELETE FROM comptes2 WHERE ticker = ? AND source = 'sec'", [c.ticker]);
+      await q('DELETE FROM metriques WHERE ticker = ?', [c.ticker]); B.ecritures += 27;
+    }
     if (!ESSAI) { await q('UPDATE societe SET sec_lu_le = ?, sec_lu = ? WHERE ticker = ?', [RUN_TS, etat, c.ticker]); B.ecritures += 1; }
     if (!dep.W) await new Promise(z => setTimeout(z, 250));   // la SEC accepte dix requêtes par seconde
   }

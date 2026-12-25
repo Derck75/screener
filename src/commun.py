@@ -301,7 +301,7 @@ def archiver_retraitements(a_ecrire, existant, s=None, plafond=1500):
     """25/12/2026 — `comptes2` est ecrasee a chaque relecture : la valeur
     telle que publiee a l'epoque disparaissait, et toute etude du passe lisait
     des comptes que personne n'avait alors. L'ancienne valeur est gardee dans
-    `comptes_avant`, datee. Jamais bloquant pour la collecte, plafonne (un
+    `comptes_avant`, datee. Plafonne a 1 500 lignes (un
     changement de lecture en masse n'est pas un retraitement)."""
     r = retraitements(a_ecrire, existant)
     if not r:

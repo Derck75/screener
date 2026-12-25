@@ -34,5 +34,9 @@ ok(!L('LOC').length && !L('DOUTE').length, 'jamais deux fois la même société'
 const s = L('SEULE').at(-1); ok(s.capex === 3 && s.ebitda === 3 && s.source === 'sec', 'sans cotation locale : comptes sous le ticker américain');
 const so = t => db.prepare('SELECT * FROM societe WHERE ticker = ?').get(t);
 ok(so('LOC.AS').sec_lie === 'LOC' && so('SEULE').devise_comptes === 'EUR' && !so('DOU.PA').sec_lie, 'lien SEC et devise des comptes écrits');
-lus.length = 0; await main({ d1: q, W: { WORKER_VERSION: 'w402' }, lireSEC }); ok(!lus.length, 'relu tous les 30 jours seulement');
+db.exec("CREATE TABLE metriques (ticker TEXT PRIMARY KEY); INSERT INTO metriques VALUES ('SEULE'); INSERT INTO societe (ticker, cik, nom, sic) VALUES ('SEULE-A', '2', 'Seule Corp', '7372'); INSERT INTO societe (ticker, nom, devise_comptes) VALUES ('SEU.PA', 'Seule', 'EUR')");
+await main({ d1: q, W: { WORKER_VERSION: 'w402' }, lireSEC }); ok(!L('SEULE-A').length && L('SEULE').length === 2, 'second ticker du même déposant : aucun doublon, même lu un autre jour');
+db.exec("UPDATE societe SET sec_lu_le = '2020-01-01' WHERE ticker = 'SEULE'"); await main({ d1: q, W: { WORKER_VERSION: 'w402' }, lireSEC });
+ok(!L('SEULE').length && !db.prepare('SELECT 1 FROM metriques').get(), 'cotation locale apparue après coup : comptes américains retirés');
+db.exec("UPDATE societe SET sec_lu_le = date('now')"); lus.length = 0; await main({ d1: q, W: { WORKER_VERSION: 'w402' }, lireSEC }); ok(!lus.length, 'relu tous les 30 jours seulement');
 process.exit(echecs ? 1 : 0);
