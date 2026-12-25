@@ -227,6 +227,13 @@ async function main() {
   compte("societes", Object.keys(parTicker).length);
   console.log(`  ${Object.keys(parTicker).length} societes`);
 
+/* NOMBRE D'ACTIONS HORS D'ECHELLE. Des deposants codent leur nombre d'actions en milliers ou en millions
+   (BRP 2019, KEX 2019, McDonald's 2021), un exercice sur deux. Ecart de plus de 50 fois a la mediane de la
+   serie : la valeur est retiree, jamais corrigee. Une division du nominal ne depasse pas ce rapport. */
+  const actionsSures = s => {
+    const v = Object.values(s || {}).filter(x => x > 0), m = v.length ? mediane(v) : null, der = Math.max(...Object.keys(s || {}).map(Number));
+    for (const an of Object.keys(s || {})) if (!(s[an] > 0) || (v.length >= 3 && (s[an] > 50 * m || s[an] < m / 50))) { delete s[an]; compte("actions_hors_echelle"); if (Number(an) === der) compte("actions_hors_echelle_dernier"); }
+  };
   phase("noyau");
   const rangs = {}, etatCanari = {};
   for (const [ticker, lignes] of Object.entries(parTicker)) {
@@ -239,6 +246,7 @@ async function main() {
         (series[k] ||= {})[l.exercice] = Number(v);
       }
     }
+    actionsSures(series.shares);
     for (const [an, v] of Object.entries(series.revenue || {}))
       if (v > 1e7) (INDEX_CA[an + ":" + v] ||= []).push(ticker);
 

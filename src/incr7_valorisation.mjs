@@ -210,6 +210,7 @@ export function valoriser(l, eur, cpt) {
   const eC = eur[devC], eF = devF ? eur[devF] : eC;
   if (!(eC > 0) || !(eF > 0)) { o.n_note = `devise sans taux (${devC}/${devF})`; return o; }
   o.capi_eur = capiC * eC;
+  if (Number(l.dette_douteuse) === 1) { o.n_note = "dette incomplète au dépôt SEC : les intérêts payés la démentent, aucun ratio"; return o; }
   if (HYPERINFLATION.has(devF)) { o.n_note = `comptes en ${devF}, hyperinflation : croissance non mesurable`; return o; }
   // Capitalisation exprimee dans la devise des COMPTES.
   const capi = devF && devF !== devC ? capiC * eC / eF : capiC;
@@ -340,13 +341,22 @@ export async function main() {
     part_tresorerie: "REAL", fcf_yield: "REAL", per_courant: "REAL", capi_eur: "REAL",
     devise_ecart: "TEXT", maj_valorisation: "TEXT", nopat_dernier: "REAL", fv_sur_cours: "REAL", fv_g: "REAL", fv_fiabilite: "TEXT", fv_note: "TEXT",
     fv_dcf_sur_cours: "REAL", fv_croissance_sur_cours: "REAL", fv_methode: "TEXT", forte_croissance: "INTEGER", fv_base: "TEXT" });
-  await migrer("societe", { devise_comptes: "TEXT" });
+  await migrer("societe", { devise_comptes: "TEXT", dette_douteuse: "INTEGER" });
+  await migrer("metriques", { maj_cours: "TEXT" });
 
   // Une societe sans cours (radiee, liste muette) ou desormais exclue ne doit
   // pas garder une bande verte d'un autre jour : ses ratios sont effaces.
   await d1(`UPDATE metriques SET ${COLS.map(c => `${c} = NULL`).join(", ")}, maj_valorisation = ? `
     + "WHERE (cours IS NULL OR exclusion IS NOT NULL) AND (bande_n IS NOT NULL OR n_ratio IS NOT NULL "
     + "OR capi_eur IS NOT NULL OR croissance_implicite IS NOT NULL)", [RUN_TS]);
+
+  /* COURS FIGE (26/12/2026). La purge d'incr6 ne voit que les societes de sa liste : une societe rachetee ou
+     radiee gardait son dernier cours, et un rang, pendant des mois (Kenvue, cours du 02/11). Plus de dix jours
+     derriere le cours le plus recent de la base : les ratios sont effaces. Relatif, donc sans effet si tout s'arrete. */
+  const FIGE = "maj_cours < (SELECT strftime('%Y-%m-%dT%H:%M:%SZ', MAX(maj_cours), '-10 days') FROM metriques)";
+  const figes = (await d1(`UPDATE metriques SET ${COLS.map(c => `${c} = NULL`).join(", ")}, maj_valorisation = ? `
+    + `WHERE ${FIGE} AND (bande_n IS NOT NULL OR n_ratio IS NOT NULL OR capi_eur IS NOT NULL OR fv_sur_cours IS NOT NULL)`, [RUN_TS]))[0].meta?.changes || 0;
+  if (figes) compte("cours_figes_ecartes", figes);
 
   const enBase = (await d1("SELECT DISTINCT devise_comptes d FROM societe WHERE devise_comptes IS NOT NULL"))[0].results.map(x => x.d);
   const { eur, source, parYahoo, muettes } = await tauxChange(enBase);
@@ -357,9 +367,9 @@ export async function main() {
   const lignes = [];
   for (let p = 0; ; p++) {
     const r = (await d1("SELECT m.ticker, m.cours, m.fcf_depart, m.dette_nette, m.epv_capitaux, m.eva_capitaux, "
-      + "m.croissance_demontree, m.fcf_divergence, m.base_creux, m.rn_dernier, m.nopat_dernier, m.n_ex_total, m.ca_cagr, m.ca_cagr5, m.profil_type, m.roic_median, m.roic_organique, m.biais_acquereur, s.capitalisation, s.eligible_pea, s.devise_comptes "
+      + "m.croissance_demontree, m.fcf_divergence, m.base_creux, m.rn_dernier, m.nopat_dernier, m.n_ex_total, m.ca_cagr, m.ca_cagr5, m.profil_type, m.roic_median, m.roic_organique, m.biais_acquereur, s.capitalisation, s.eligible_pea, s.devise_comptes, s.dette_douteuse "
       + "FROM metriques m JOIN societe s ON s.ticker = m.ticker "
-      + "WHERE m.exclusion IS NULL AND m.cours IS NOT NULL ORDER BY m.ticker LIMIT 5000 OFFSET ?", [p * 5000]))[0].results;
+      + `WHERE m.exclusion IS NULL AND m.cours IS NOT NULL AND NOT COALESCE(m.${FIGE}, 0) ORDER BY m.ticker LIMIT 5000 OFFSET ?`, [p * 5000]))[0].results;
     if (!r.length) break;
     lignes.push(...r);
   }

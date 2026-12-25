@@ -29,7 +29,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from commun import (d1, journal, sonde, budget, verifier_schema,  # noqa: E402
-                    ecrire_differentiel, RUN_TS)
+                    ecrire_differentiel, migrer, RUN_TS)
 
 SEC_UA = os.environ.get("SEC_UA", "screener-perso contact@example.com")
 FRAMES = "https://data.sec.gov/api/xbrl/frames/us-gaap/{c}/{u}/{p}.json"
@@ -50,8 +50,13 @@ EXERCICES = [int(a) for a in (os.environ.get("EXERCICES") or ",".join(
 # Postes de FLUX (periode annuelle). Plusieurs tags par poste : la taxonomie
 # en offre plusieurs pour la meme notion, l'ordre est un ordre de preference.
 DUREE = {
-    "revenue": ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues",
-                "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"],
+    # Le chiffre d'affaires se choisit entre quatre postes : voir `revenue_us`.
+    "_caContrats": ["RevenueFromContractWithCustomerExcludingAssessedTax"],
+    "_caTotal": ["Revenues"],
+    "_caTTC": ["RevenueFromContractWithCustomerIncludingAssessedTax"],
+    "_caAncien": ["SalesRevenueNet"],
+    "_charges": ["CostsAndExpenses"],
+    "_interets": ["InterestExpense", "InterestExpenseDebt", "InterestExpenseNonoperating"],
     "ebit": ["OperatingIncomeLoss"],
     "netIncome": ["NetIncomeLoss"],
     "grossProfit": ["GrossProfit"],
@@ -102,6 +107,20 @@ INSTANT = {
     "_ltdCur": ["LongTermDebtCurrent"],            # part courante des emprunts longs
     "_stb": ["ShortTermBorrowings", "CommercialPaper"],   # emprunts courts
     "_notes": ["NotesPayable"],                    # billets a payer (promoteurs, captives)
+    "_total": ["DebtLongtermAndShorttermCombinedAmount"],
+    "_ltdLoy": ["LongTermDebtAndCapitalLeaseObligations"],           # loyers financiers compris
+    "_ltdCurLoy": ["LongTermDebtAndCapitalLeaseObligationsCurrent"],
+    "_finTot": ["FinanceLeaseLiability"],
+    "_finCT": ["FinanceLeaseLiabilityCurrent"],
+    "_finLT": ["FinanceLeaseLiabilityNoncurrent"],
+    # Dette publiee par nature, quand aucun total n'existe.
+    "_senior": ["SeniorNotes", "SeniorLongTermNotes"],
+    "_garantie": ["SecuredDebt"],
+    "_nonGarantie": ["UnsecuredDebt", "UnsecuredLongTermDebt"],
+    "_convert": ["ConvertibleNotesPayableNoncurrent", "ConvertibleLongTermNotesPayable"],
+    "_billetsLT": ["LongTermNotesAndLoans", "LongTermNotesPayable"],  # Oracle : part longue seule
+    "_billetsTot": ["NotesAndLoansPayable"],
+    "_totalLoy": ["DebtAndCapitalLeaseObligations"],                  # Air Products : total, loyers financiers compris
     # Loyers IFRS 16 / ASC 842 INCLUS, comme cote analyse.
     "_leaseLT": ["OperatingLeaseLiabilityNoncurrent"],
     "_leaseCT": ["OperatingLeaseLiabilityCurrent"],
@@ -109,37 +128,128 @@ INSTANT = {
 }
 
 
+# Version du LECTEUR. Une regle de lecture changee modifie des milliers de lignes
+# sans qu'aucune societe n'ait retraite ses comptes : rien n'est archive dans
+# `comptes_avant` tant qu'un jour entier n'a pas ete lu avec cette version.
+LECTEUR = "lecteur 2"
+
+
 def dette_us(d):
     """Compose `debt` depuis les familles, par CANDIDATS : chaque candidat est
     une decomposition complete et sans recouvrement ; le PLUS GRAND l'emporte.
-    Meme doctrine que la composition ESEF du serveur : une famille manquante
-    fait sous-estimer, jamais surestimer, donc le maximum est le bon arbitre.
+    Meme doctrine que la composition ESEF et SEC du serveur : une famille
+    manquante fait sous-estimer, jamais surestimer.
       A  part non courante + dette courante (totale, ou recomposee)
       B  emprunts longs TOTAUX + emprunts courts (sans la part courante,
          deja comprise dans le total)
-      C  billets a payer, quand c'est la seule presentation du deposant
-    Loyers d'exploitation ajoutes a chaque fois. Rend (dette, candidat)."""
+      C  billets a payer, ou total tous emprunts confondus
+      L  emprunts et loyers financiers deposes ensemble
+      D  dette publiee par nature (obligations, garantie, non garantie) :
+         seulement si aucun poste long ni total n'existe (foncieres, Teva)
+      P  part courante SEULE : dernier recours
+    Loyers d'exploitation ajoutes a chaque fois, loyers financiers une fois.
+
+    26/12/2026 — A valait des que la part courante existait : Broadcom sortait
+    a 5,7 Md$ au lieu de 68,8, CVS 2,1 au lieu de 66, et l'autre poste long
+    (`LongTermDebtAndCapitalLeaseObligations`) n'etait pas lu. 353 societes
+    sur 2 644 (actif > 1 Md$) avaient un ecart de plus de 2 % de l'actif."""
     g = d.get
-    ct_comp = None
-    if g("_ltdCur") is not None or g("_stb") is not None:
-        ct_comp = (g("_ltdCur") or 0) + (g("_stb") or 0)
-    ct = g("_debtCur") if g("_debtCur") is not None else ct_comp
+
+    def som(*x):
+        x = [v for v in x if v is not None]
+        return sum(x) if x else None
+
+    def maxi(*x):
+        x = [v for v in x if v is not None]
+        return max(x) if x else None
+
+    court = maxi(g("_debtCur"), som(g("_ltdCur"), g("_stb")), som(g("_ltdCurLoy"), g("_stb")))
+    fin_loy = maxi(g("_finTot"), som(g("_finCT"), g("_finLT"))) or 0
     cands = []
-    if g("_ltdNC") is not None or ct is not None:
-        cands.append(((g("_ltdNC") or 0) + (ct or 0), "A"))
+    if g("_ltdNC") is not None:
+        # Seule part courante connue : elle contient deja les loyers financiers courants.
+        sans = maxi(g("_debtCur"), som(g("_ltdCur"), g("_stb")))
+        if sans is None and g("_ltdCurLoy") is not None:
+            cands.append((g("_ltdNC") + court + max(0, fin_loy - (g("_finCT") or 0)), "A"))
+        else:
+            cands.append((g("_ltdNC") + (sans or 0) + fin_loy, "A"))
     if g("_ltdTot") is not None:
-        cands.append((g("_ltdTot") + (g("_stb") or 0), "B"))
-    if g("_notes") is not None:
-        cands.append((g("_notes"), "C"))
-    fin, cand = max(cands) if cands else (None, None)
-    loy = [x for x in (g("_leaseLT"), g("_leaseCT")) if x is not None]
-    # Composantes ET total publies : le plus grand, une composante manquante
-    # (part courante seule, par exemple) ne devant jamais sous-estimer.
-    cands_loy = [x for x in (sum(loy) if loy else None, g("_leaseTot")) if x is not None]
-    loyers = max(cands_loy) if cands_loy else None
+        cands.append((g("_ltdTot") + (g("_stb") or 0) + fin_loy, "B"))
+    for k in ("_notes", "_total"):
+        if g(k) is not None:
+            cands.append((g(k) + fin_loy, "C"))
+    if g("_ltdLoy") is not None:
+        cands.append((g("_ltdLoy") + (court or 0), "L"))
+    if g("_totalLoy") is not None:
+        cands.append((g("_totalLoy"), "L"))
+    # Un billet a payer inferieur a la seule part courante n'est pas un total.
+    if not any(c != "C" for _, c in cands):
+        nature = maxi(som(g("_senior"), g("_garantie")), som(g("_garantie"), g("_nonGarantie")), g("_convert"), g("_billetsTot"),
+                      None if g("_billetsLT") is None else g("_billetsLT") + (court or 0))
+        if nature is not None:
+            cands.append((nature + fin_loy, "D"))
+        if court is not None:
+            cands.append((court + fin_loy, "P"))
+    fin, cand = max(cands) if cands else (fin_loy or None, None)
+    loyers = maxi(som(g("_leaseLT"), g("_leaseCT")), g("_leaseTot"))
     if fin is None and loyers is None:
         return None, None
     return (fin or 0) + (loyers or 0), cand
+
+
+def dette_incomplete(d, dette, cand):
+    """Vrai quand les interets payes dementent la dette lue : plus de 12 % l'an
+    sur une dette dont aucun total n'est publie. Une emprunteuse dont la dette
+    longue est sous un tag propre (AES, NVR, Deere) passait pour peu endettee."""
+    i = d.get("_interets")
+    return cand in ("P", "D", None) and i is not None and i > 5e6 and i > 0.12 * (dette or 0)
+
+
+FLUX_JUGES = ("netIncome", "ebit", "pretax", "cfo", "grossProfit", "capex", "da", "sbc", "tax", "amortAcq")
+
+
+def ecarter_hors_echelle(d):
+    """Retire un flux plus de vingt fois superieur A LA FOIS a l'actif et au
+    chiffre d'affaires : erreur d'unite du deposant (Medline 2025 : resultat
+    net de 1 157 Md$ pour 28 Md$ de ventes). Retire, jamais corrige."""
+    ref = [d[k] for k in ("assets", "revenue") if d.get(k) and d[k] > 0]
+    if len(ref) < 2:
+        return []
+    faux = [k for k in FLUX_JUGES if d.get(k) is not None and abs(d[k]) > 20 * max(ref)]
+    for k in faux:
+        d[k] = None
+    return faux
+
+
+# Republic Services depose sous `Revenues` son montant brut, facturations
+# internes comprises : jamais retenu (verifie au rapport annuel).
+CA_BRUT = {1060391}
+
+
+def revenue_us(d, cik=None):
+    """Chiffre d'affaires TOTAL. Le premier tag ne couvre que les contrats avec
+    les clients (ASC 606) : ni interets, ni loyers, ni negoce hors norme.
+    Bunge sortait a 15,6 Md$ au lieu de 53,1, American Tower a 0,8 au lieu de
+    10,1. Le total remplace le partiel au-dela de 10 % d'ecart ; l'identite
+    total - charges = resultat d'exploitation tranche avant ce seuil. Meme
+    regle que le serveur (`chiffreAffairesTotal`, w404)."""
+    a, b, ttc, ancien = (d.get(k) for k in ("_caContrats", "_caTotal", "_caTTC", "_caAncien"))
+    if a is None:
+        # Un `Revenues` minuscule face au chiffre TTC est une ligne annexe (Caleres, EnerSys).
+        reste = [x for x in (ttc, ancien) if x is not None]
+        if b is not None and not (reste and 0 <= b < 0.5 * max(reste)):
+            return b
+        return ttc if ttc is not None else ancien if ancien is not None else b
+    if b is None or b <= a or cik in CA_BRUT:
+        return a
+    ch, oi = d.get("_charges"), d.get("ebit")
+    if ch is not None and oi is not None:
+        if abs(b - ch - oi) <= 0.004 * abs(b):
+            return b
+        if abs(a - ch - oi) <= 0.004 * abs(a):
+            return a
+    return b if b > 1.1 * a else a
+
 
 COLONNES = ["revenue", "netIncome", "ebit", "grossProfit", "cfo", "capex", "da",
             "ebitda", "sbc", "tax", "pretax", "amortAcq", "assets", "ppe",
@@ -297,18 +407,22 @@ def main():
         print(f"  {annee} traite")
 
     s.phase("composition")
-    rangs = {}
+    rangs, douteuses = {}, set()
     for cik, annees in donnees.items():
         ticker = par_cik[cik][0]
         if not TICKER_OK.match(ticker):
             s.erreur("ticker_invalide", ticker)
             continue
         for annee, d in annees.items():
+            d["revenue"] = revenue_us(d, cik)
+            s.compte("flux_hors_echelle", len(ecarter_hors_echelle(d)))
             if d.get("revenue") is None and d.get("ebit") is None:
                 continue   # entite sans exploitation : pas un manque de donnee
             debt, cand = dette_us(d)
             if cand:
                 s.compte("dette_candidat_" + cand)
+            if annee == DERNIER_EXERCICE and dette_incomplete(d, debt, cand):
+                douteuses.add(ticker)
             ebit, da = d.get("ebit"), d.get("da")
             ligne = {c: d.get(c) for c in COLONNES}
             ligne["debt"] = debt
@@ -337,13 +451,28 @@ def main():
         journal("PANNE", "incr4_comptes", 0, "ROUGE", msg, s.resume())
         sys.exit(1)
 
+    # DETTE DEMENTIE PAR LES INTERETS : marquee, jamais corrigee. La valorisation
+    # refuse alors de conclure. Seul le job du dernier exercice clos en juge.
+    if DERNIER_EXERCICE in EXERCICES:
+        migrer("societe", {"dette_douteuse": "INTEGER"})
+        avant = {l["ticker"] for l in d1("SELECT ticker FROM societe WHERE dette_douteuse = 1")[0]["results"]}
+        # Pas encore de depot pour cet exercice : le doute precedent reste.
+        leves = {t for t in avant - douteuses if f"{t}|{DERNIER_EXERCICE}" in rangs}
+        for valeur, lot in ((1, sorted(douteuses - avant)), ("NULL", sorted(leves))):
+            for i in range(0, len(lot), 90):
+                t = lot[i:i + 90]
+                d1(f"UPDATE societe SET dette_douteuse = {valeur} WHERE ticker IN ({', '.join('?' * len(t))})", t, lignes=len(t), table="societe")
+        s.compte("dette_douteuse", len(douteuses))
+
     s.phase("differentiel")
+    meme_lecteur = d1("SELECT COUNT(*) AS n FROM runs WHERE etape = 'incr4_comptes' AND statut = 'OK' "
+                      "AND debut < date('now') AND message LIKE ?", [f"%{LECTEUR}%"])[0]["results"][0]["n"] > 0
     a_ecrire = ecrire_differentiel("comptes2", "ticker || '|' || exercice",
                                    rangs, COLONNES, s,
-                                   par=("ticker", lambda k: k.rsplit("|", 1)[0]), archiver=True)
+                                   par=("ticker", lambda k: k.rsplit("|", 1)[0]), archiver=meme_lecteur)
     if not a_ecrire:
         print("  rien a ecrire — comptes deja a jour")
-        journal("OK", "incr4_comptes", 0, "VERT", "aucun changement", s.resume())
+        journal("OK", "incr4_comptes", 0, "VERT", f"aucun changement, {LECTEUR}", s.resume())
         s.afficher()
         return
 
@@ -385,7 +514,7 @@ def main():
 
     r = s.afficher()
     journal("OK", "incr4_comptes", ecrites, "VERT",
-            f"{ecrites} lignes ecrites" + (f", {tot} en base" if tot is not None else ""), r)
+            f"{ecrites} lignes ecrites, {LECTEUR}" + (f", {tot} en base" if tot is not None else ""), r)
     print("OK")
 
 
