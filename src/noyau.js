@@ -9,11 +9,11 @@
    Aucune de ces fonctions n'appelle fetch, KV, env ni await (verifie a la
    generation).
 
-   Source : worker.js — worker w325 — empreinte bfafc29004a6
+   Source : worker.js — worker w402 — empreinte 6bd7b71210ca
    29 declarations, dont 21 exportees.
    ════════════════════════════════════════════════════════════════════════ */
 
-export const NOYAU_SOURCE = {"worker":"w325","empreinte":"bfafc29004a6"};
+export const NOYAU_SOURCE = {"worker":"w402","empreinte":"6bd7b71210ca"};
 
 const TERMINAL_G = 0.025;
 
@@ -1144,7 +1144,7 @@ const EPV_MIN_EXERCICES = 5;
 
 const EPV_FENETRE = 5;
 
-const EPV_METHODE = "w325-marge5";
+const EPV_METHODE = "w326-marge5";
 
 function ancrageEPV(der, px) {
   const o = { ko: null };
@@ -1177,21 +1177,28 @@ function ancrageEPV(der, px) {
   const ebitN = margeN * caRef;
   const t5 = taux.slice(-EPV_FENETRE).map(x => x.t);
   const tImp = t5.length >= 3 ? med(t5) : taux.length >= 3 ? med(taux.map(x => x.t)) : 0.25;
-  /* w325 — BILAN DU DERNIER EXERCICE QUI EN PORTE UN. Un exercice tout juste
-     ingéré peut arriver avec son compte de résultat avant son bilan (Visa,
-     exercice 2026 : chiffre d'affaires et EBIT, ni actions ni trésorerie) :
-     la brique se refusait, ou retenait une dette nette nulle sans le dire.
-     Actions, dette et trésorerie se lisent donc ensemble sur le même
-     exercice — le dernier, à défaut le précédent — et l'écart est publié. */
-  const lb = [dern, ans[ans.length - 2]].filter(a => a !== undefined).map(a => ({ a, x: der.lignes[a] || {} })).find(o2 => Number.isFinite(o2.x.actions) && o2.x.actions > 0);
-  if (!lb) return { ko: "nombre d'actions indisponible sur les deux derniers exercices" };
-  const lB = lb.x, actions = lB.actions;
+  /* w325-w326 — BILAN DU DERNIER EXERCICE QUI EN PORTE UN. Un exercice tout
+     juste ingéré peut arriver avec son compte de résultat avant son bilan, et
+     certains déposants ne servent pas le nombre d'actions (Visa : aucune
+     valeur sur ses deux derniers exercices). La brique se refusait, ou aurait
+     compté une dette nette nulle sans le dire. Ordre : actions servies du
+     dernier exercice, à défaut résultat net ÷ BPA du même exercice (identité
+     comptable, pas une estimation), puis l'exercice précédent. La dette nette
+     se lit sur l'exercice des actions, à défaut sur l'autre ; chaque repli est
+     publié, une dette nette introuvable aussi. */
+  const parBPA = x => Number.isFinite(x.rn) && Number.isFinite(x.eps) && x.eps > 0 && x.rn > 0 ? x.rn / x.eps : null;
+  const deux = [dern, ans[ans.length - 2]].filter(a => a !== undefined);
+  let lb = null;
+  for (const a of deux) { const x = der.lignes[a] || {}, act = Number.isFinite(x.actions) && x.actions > 0 ? x.actions : parBPA(x); if (act) { lb = { a, x, actions: act, viaBPA: !(Number.isFinite(x.actions) && x.actions > 0) }; break; } }
+  if (!lb) return { ko: "nombre d'actions indisponible sur les deux derniers exercices, ni servi ni reconstituable par le BPA" };
+  const actions = lb.actions, lD = deux.map(a => ({ a, x: der.lignes[a] || {} })).sort((p1, p2) => (p1.a === lb.a ? -1 : 0) - (p2.a === lb.a ? -1 : 0)).find(o2 => Number.isFinite(o2.x.dn));
+  const lB = lD ? lD.x : lb.x;
   let dn = Number.isFinite(lB.dn) ? lB.dn : 0, flottant = null;
   if (lB.flottantSource === "saisi" && Number.isFinite(lB.flottant) && lB.flottant > 0 && Number.isFinite(lB.dette) && Number.isFinite(lB.dn)) {
     const tresor = lB.dette - lB.dn;
     if (tresor > 0) { dn = lB.dette - Math.max(0, tresor - lB.flottant); flottant = lB.flottant; }
   }
-  o.exerciceBilan = lb.a; o.detteNetteLue = Number.isFinite(lB.dn);
+  o.exerciceBilan = lb.a; o.actionsViaBPA = lb.viaBPA; o.exerciceDette = lD ? lD.a : null; o.detteNetteLue = !!lD;
   const vEnt = (ebitN * (1 - tImp)) / EPV_TAUX_OBSTACLE;
   const vAct = (vEnt - dn) / actions;
   if (!Number.isFinite(vAct) || vAct <= 0) return { ko: "dette nette supérieure au pouvoir bénéficiaire capitalisé — aucune valeur revenant aux actionnaires à croissance nulle" };
@@ -1246,7 +1253,7 @@ function croissanceImpliciteBPA(cible, eps0, ke, multiple, annees, gt) {
   return { g: (bas + haut) / 2, horsBornes: null };
 }
 
-function valeurDCF(fcf0, g, wacc, gt, annees, nopat0) {
+function valeurDCF(fcf0, g, wacc, gt, annees, nopat0, prol) {
   // w307 — trois étages : `annees` à g, fondu de FV_FONDU ans vers gt, puis
   // valeur terminale à RONIC = WACC (la croissance ne crée plus de valeur).
   /* w308 — À RONIC = WACC, la valeur terminale est NOPAT(T+1) ÷ WACC, quel
@@ -1262,22 +1269,33 @@ function valeurDCF(fcf0, g, wacc, gt, annees, nopat0) {
      (amortissement d'incorporels acquis, Broadcom ; base annuelle contre FCF
      glissant) abaissait le terminal sous celui de w307. Le flux reste le
      plancher, le NOPAT ne fait que le relever. */
-  const vt = (n !== null ? Math.max(n, f) : f) * (1 + gt) / wacc;
-  return vp + vt / Math.pow(1 + wacc, ch.length);
+  let N = n !== null ? Math.max(n, f) : f, T = ch.length;
+  /* w358 — 4e étage du moat Wide (voir prolongementMoat). RONIC de l'année k :
+     WACC + (ROIC − WACC) × (1 − (k − 1) ÷ n), jamais sous le WACC. */
+  if (prol && prol.annees > 0 && Number.isFinite(prol.roic) && prol.roic > wacc) {
+    for (let k = 1; k <= prol.annees; k++) {
+      N = N * (1 + gt);
+      const ronic = Math.max(wacc, wacc + (prol.roic - wacc) * (1 - (k - 1) / prol.annees));
+      vp += N * (1 - gt / ronic) / Math.pow(1 + wacc, T + k);
+    }
+    T += prol.annees;
+  }
+  const vt = N * (1 + gt) / wacc;
+  return vp + vt / Math.pow(1 + wacc, T);
 }
 
-function croissanceImplicite(cible, fcf0, wacc, gt, annees, nopat0) {
+function croissanceImplicite(cible, fcf0, wacc, gt, annees, nopat0, prol) {
   // Bissection : on cherche g tel que la valeur actualisée égale la cible.
   if (!(fcf0 > 0) || !(cible > 0)) return null;
   let bas = -0.30, haut = 0.60;
-  const vBas = valeurDCF(fcf0, bas, wacc, gt, annees, nopat0);
-  const vHaut = valeurDCF(fcf0, haut, wacc, gt, annees, nopat0);
+  const vBas = valeurDCF(fcf0, bas, wacc, gt, annees, nopat0, prol);
+  const vHaut = valeurDCF(fcf0, haut, wacc, gt, annees, nopat0, prol);
   if (vBas === null || vHaut === null) return null;
   if (cible < vBas) return { g: bas, horsBornes: "sous -30%" };
   if (cible > vHaut) return { g: haut, horsBornes: "au-dessus de +60%" };
   for (let i = 0; i < 200; i++) {
     const m = (bas + haut) / 2;
-    const v = valeurDCF(fcf0, m, wacc, gt, annees, nopat0);
+    const v = valeurDCF(fcf0, m, wacc, gt, annees, nopat0, prol);
     if (v === null) return null;
     if (v < cible) bas = m; else haut = m;
   }

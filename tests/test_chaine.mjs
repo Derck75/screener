@@ -75,7 +75,12 @@ for (const [t, c] of [['MSFT', 470], ['AAPL', 230], ['V', 330], ['MA', 560], ['N
 
 console.log('\n— incr7 —');
 const V = await import(new URL('../src/incr7_valorisation.mjs', import.meta.url).href);
+// Cours fige : un rang ancien doit etre efface, les autres cours restent.
+for (const c of ['maj_cours TEXT', 'bande_n TEXT']) try { db.exec('ALTER TABLE metriques ADD COLUMN ' + c); } catch { /* deja la */ }
+db.prepare("UPDATE metriques SET maj_cours = CASE WHEN ticker = 'CYCL' THEN '2026-09-01T00:00:00Z' ELSE '2026-09-30T16:00:00Z' END, bande_n = CASE WHEN ticker = 'CYCL' THEN 'vert' END").run();
 await V.main();
+verifier(M('CYCL').bande_n === null && M('CYCL').capi_eur === null && M('MSFT').capi_eur > 0, 'cours figé depuis plus de dix jours : ratios effacés, les autres gardés');
+verifier(/intérêts/.test(V.valoriser({ ticker: 'ZZZ', capitalisation: 1e10, fcf_depart: 5e8, dette_douteuse: 1 }, { USD: 0.9 }).n_note), 'dette démentie par les intérêts : aucun ratio');
 const msft = M('MSFT');
 const y = msft.fcf_yield, gordon = 100 * (0.115 - y) / (1 + y);
 verifier(msft.croissance_implicite > gordon + 3, `MSFT : N trois étages ${msft.croissance_implicite.toFixed(1)} % > Gordon ${gordon.toFixed(1)} %`);

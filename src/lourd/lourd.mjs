@@ -65,7 +65,9 @@ export function preparerSource(src) {
     if (n === 1) { src = src.replace(motif, rempl); appliques.push(raison); }
     else manques.push(`${raison} (${n} occurrence(s))`);
   }
-  return { src: src + `\nexport { ${EXPORTS.join(', ')} };\n`, appliques, manques };
+  /* Facultatif : un worker plus ancien ne connait pas encore ce controle. */
+  const noms = /\bfunction comptesContestes\b/.test(src) ? EXPORTS.concat('comptesContestes') : EXPORTS;
+  return { src: src + `\nexport { ${noms.join(', ')} };\n`, appliques, manques };
 }
 
 export async function chargerModule(src) {
@@ -393,11 +395,15 @@ export async function executerLourd({ kv, source, cle, mode, delegation }) {
   compte(B, 'hors_sec', univ.filter(e => !e.sec).length);
   if (!essai) for (const e of univ) await societe(W, kvC, e, B, false);
 
+  /* Comptes contestes entre sources (26/12/2026) : le detail reste en KV, prive ; le journal public n'a que le nombre. */
+  let contestes = null;
+  if (!essai && W.comptesContestes) try { contestes = await W.comptesContestes(kvC, univ); compte(B, 'comptes_contestes', contestes.length); } catch (err) { erreur(B, 'contestes', '', err); }
+
   const bilan = {};
   for (const [k, v] of Object.entries(B.compteurs)) if (!/a_jour$/.test(k)) bilan[k] = v;
   bilan.ecritures_kv = kvC.ecritures + 1 + (B.erreurs.length ? 1 : 0);
   await kv.put('lourd:ok', JSON.stringify({
-    quand: new Date().toISOString(), mode, essai, bilan, erreurs: B.erreurs.length,
+    quand: new Date().toISOString(), mode, essai, bilan, erreurs: B.erreurs.length, ...(contestes ? { contestes } : {}),
     worker: W.WORKER_VERSION, script: VERSION_SCRIPT, patchesAbsents: manques.length, delegation
   }), { expirationTtl: 2592000 });
   if (B.erreurs.length) await journaliser(W, kv, B);
