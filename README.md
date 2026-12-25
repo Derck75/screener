@@ -34,9 +34,12 @@ node src/test_noyau.mjs                        # verdicts attendus, avant tout c
 | H univers international | `univers_intl.py --ecrire` | mensuel | `societe` (places d'origine avant places mixtes) |
 | I comptes internationaux | `incr8_comptes_intl.py` | toutes les 2 h, par lots | `comptes2` (StockAnalysis, devise des comptes) |
 | P profils internationaux | `incr12_profil_intl.py` | 4 fois par jour | `societe` : siège, ISIN, PEA ; cotations secondaires |
+| S SEC étrangères | `incr15_sec_etrangers.mjs` | dimanche, par lots (relecture tous les 30 jours) | `comptes2` source `sec` (20-F et 40-F) ; `societe.sec_lie`, `sec_lu`, `sec_lu_le` |
 | M secteurs internationaux | `incr11_secteur_intl.py` | toutes les 6 h | `societe.secteur` |
 | K sièges | `incr9_siege.py` | dimanche | `societe` : siège réel et code SIC des déposants SEC |
 | C métriques | `incr5_metriques.mjs` → `incr6_prix.py` → `incr7_valorisation.mjs` | quotidien | `metriques` |
+| C photo du mois | `incr16_photo.py` | une fois par mois, après la valorisation | `photo_mois` : cours, qualité et valorisation du jour, sociétés disparues comprises |
+| B et I | `commun.archiver_retraitements` | à chaque relecture | `comptes_avant` : ancienne valeur d'un compte retraité |
 | L discord | `incr10_discord.py` | exception 17 h lun.-sam., hebdo dimanche 18 h | `notifications` |
 | W travaux lourds | `lourd/lourd.mjs` | quotidien + à la demande du worker | KV du worker (voir plus bas) |
 | F tests | `test_noyau.mjs`, `test_places.py`, `tests/test_chaine.mjs` | à chaque push dans `src/`, `tests/`, `outils/` | rien |

@@ -547,7 +547,9 @@ def main():
     actions_der = {}
     for i in range(0, len(vise), 90):
         lot = vise[i:i + 90]
-        r = d1("SELECT ticker, exercice, shares FROM comptes2 WHERE ticker IN ("
+        # Source « sec » (increment 15) exclue : elle compte des actions ORDINAIRES,
+        # le cours est celui du certificat (un pour cinq chez TSMC).
+        r = d1("SELECT ticker, exercice, shares FROM comptes2 WHERE COALESCE(source, '') <> 'sec' AND ticker IN ("
                + ", ".join("?" * len(lot)) + ") ORDER BY ticker, exercice", lot
                )[0]["results"]
         for l in r:
