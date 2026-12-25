@@ -48,7 +48,7 @@ PLAFOND_JOUR = int(os.environ.get("PLAFOND_ECRITURES", "0"))
 # Mesure en base le 30/09/2026 : societe porte idx_soc_univers, metriques
 # idx_screen, et chaque table a cle TEXT son index de cle primaire.
 INDEX = {"societe": 3, "metriques": 2, "comptes2": 1, "comptes": 1, "runs": 0,
-         "presets": 1, "notifications": 1}
+         "presets": 1, "notifications": 1, "comptes_avant": 0, "photo_mois": 0}
 
 RUN_TS = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -208,7 +208,7 @@ def budget(besoin, table):
     return True
 
 
-def ecrire_differentiel(table, cle, rangs, colonnes, s=None, par=None):
+def ecrire_differentiel(table, cle, rangs, colonnes, s=None, par=None, archiver=False):
     """N'ecrit que ce qui a CHANGE.
 
     Les comptes annuels ne bougent que quatre fois par an : reecrire 23 000
@@ -264,6 +264,8 @@ def ecrire_differentiel(table, cle, rangs, colonnes, s=None, par=None):
 
     a_ecrire = {k: v for k, v in rangs.items()
                 if k not in existant or not pareil(existant[k], v)}
+    if archiver:
+        archiver_retraitements(a_ecrire, existant, s)
     inchangees = len(rangs) - len(a_ecrire)
     print(f"  differentiel : {len(a_ecrire)} a ecrire, {inchangees} inchangees, "
           f"{len(existant)} en base")
@@ -271,6 +273,54 @@ def ecrire_differentiel(table, cle, rangs, colonnes, s=None, par=None):
         s.compte("inchangees", inchangees)
         s.compte("modifiees", len(a_ecrire))
     return a_ecrire
+
+
+POSTES_CLES = ("revenue", "netIncome", "ebit", "assets", "equity", "debt", "shares")
+
+
+def retraitements(a_ecrire, existant, seuil=0.005):
+    """Lignes deja en base dont un poste cle PUBLIE change de plus de 0,5 % :
+    [(cle, {poste: [avant, apres]})]. Un poste qui apparait n'est pas un
+    retraitement."""
+    out = []
+    for k, v in a_ecrire.items():
+        e, d = existant.get(k), {}
+        for c in POSTES_CLES if e else ():
+            x, y = e.get(c), v.get(c)
+            if x is None or y is None:
+                continue
+            x, y = float(x), float(y)
+            if abs(x - y) > seuil * max(abs(x), abs(y), 1e-9):
+                d[c] = [x, y]
+        if d:
+            out.append((k, d))
+    return out
+
+
+def archiver_retraitements(a_ecrire, existant, s=None, plafond=1500):
+    """25/12/2026 — `comptes2` est ecrasee a chaque relecture : la valeur
+    telle que publiee a l'epoque disparaissait, et toute etude du passe lisait
+    des comptes que personne n'avait alors. L'ancienne valeur est gardee dans
+    `comptes_avant`, datee. Jamais bloquant pour la collecte, plafonne (un
+    changement de lecture en masse n'est pas un retraitement)."""
+    r = retraitements(a_ecrire, existant)
+    if not r:
+        return 0
+    if len(r) > plafond:
+        print(f"  {len(r)} retraitements d'un coup : changement de lecture, non archive")
+        return 0
+    d1("CREATE TABLE IF NOT EXISTS comptes_avant (cle TEXT, vu_le TEXT, avant TEXT, "
+       "PRIMARY KEY (cle, vu_le)) WITHOUT ROWID")
+    for i in range(0, len(r), 30):
+        lot = r[i:i + 30]
+        d1("INSERT OR IGNORE INTO comptes_avant (cle, vu_le, avant) VALUES "
+           + ", ".join("(?, ?, ?)" for _ in lot),
+           [x for k, d in lot for x in (k, RUN_TS[:10], json.dumps(d, separators=(",", ":")))],
+           lignes=len(lot), table="comptes_avant")
+    print(f"  {len(r)} retraitement(s) archive(s)")
+    if s:
+        s.compte("retraitements", len(r))
+    return len(r)
 
 
 def migrer(table, colonnes):

@@ -109,3 +109,17 @@ jobs:
           CF_DB: ${{ secrets.CF_D1_SCREENER_ID }}
           CF_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: node src/incr7_valorisation.mjs
+
+      # Une fois par mois : ce que le screener savait ce jour-la, societes
+      # disparues comprises. Jamais bloquant pour la chaine quotidienne.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Photo mensuelle
+        continue-on-error: true
+        env:
+          CF_ACCOUNT: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_DB: ${{ secrets.CF_D1_SCREENER_ID }}
+          CF_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          PLAFOND_ECRITURES: "70000"
+        run: pip install -q requests && python src/incr16_photo.py

@@ -542,7 +542,7 @@ def main():
     s.phase("differentiel")
     a_ecrire = (ecrire_differentiel("comptes2", "ticker || '|' || exercice",
                                     rangs, COLONNES, s,
-                                    par=("ticker", lambda k: k.rsplit("|", 1)[0]))
+                                    par=("ticker", lambda k: k.rsplit("|", 1)[0]), archiver=True)
                 if rangs else {})
     if a_ecrire:
         s.phase("ecriture")
