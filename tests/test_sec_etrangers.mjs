@@ -8,7 +8,7 @@ ok(memesComptes({ assets: ac, revenue: ca }, { assets: ac, revenue: ca }), 'mêm
 ok(!memesComptes({ assets: ac, revenue: ca }, { assets: S(ac, 1.01), revenue: ca }), 'actif à 1 % : autre société');
 ok(!memesComptes({ assets: ac, revenue: ca }, { assets: ac, revenue: S(ca, 1.2) }), 'actif seul : pas une preuve');
 ok(Object.keys(actionsSures({ 2021: 10, 2022: 10, 2023: 41, 2024: 40 })).join() === '2023,2024', 'division du nominal : actions antérieures retirées');
-ok(cleNom('SAP SE') === cleNom('Sap AG') && cleNom('Nestlé S.A.') === 'nestle', 'noms comparés sans forme juridique');
+ok(cleNom('SAP SE') === cleNom('Sap AG') && cleNom('Nestlé S.A.') === 'nestle' && cleNom('DEUTSCHE BANK AKTIENGESELLSCHAFT') === cleNom('Deutsche Bank AG'), 'noms comparés sans forme juridique');
 
 const db = new DatabaseSync(':memory:');
 const C = ['revenue', 'netIncome', 'ebit', 'grossProfit', 'cfo', 'capex', 'da', 'ebitda', 'sbc', 'tax', 'pretax', 'amortAcq', 'assets', 'ppe', 'intangTot', 'intangExGW', 'goodwill', 'receivables', 'inventory', 'payables', 'currentLiab', 'debt', 'cash', 'equity', 'shares'];

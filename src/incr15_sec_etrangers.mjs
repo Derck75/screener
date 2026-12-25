@@ -69,8 +69,8 @@ export function lignes(series, garder) {
   });
 }
 
-const VIDE = /\b(the|inc|corp|corporation|co|company|ltd|limited|plc|sa|se|ag|nv|n v|s a|asa|ab|spa|s p a|group|holding|holdings|adr|ads|class|cl|a|b|ordinary|shares|american|depositary|new|de|cv|c v|sab)\b/g;
-export const cleNom = n => String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(VIDE, ' ').replace(/\s+/g, ' ').trim();
+const VIDE = /\b(the|aktiengesellschaft|aktiebolag|incorporated|anonyme|societe|inc|corp|corporation|co|company|ltd|limited|plc|sa|se|ag|nv|n v|s a|asa|ab|spa|s p a|group|holding|holdings|adr|ads|class|cl|a|b|ordinary|shares|american|depositary|new|de|cv|c v|sab)\b/g;
+export const cleNom = n => String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(VIDE, ' ').trim().split(/\s+/).slice(0, 2).join(' ');   // deux premiers mots : un doute de trop laisse un vide, un doute de moins fait un doublon
 
 /* Lit les trois lots et rend { series, devise, etranger } ou null. */
 export async function lireSEC(W, cik, ticker) {
@@ -134,7 +134,10 @@ export async function main(dep = {}) {
       else {
         vusCik.add(c.cik);
         const x = await (dep.lireSEC || lireSEC)(W, c.cik, c.ticker);
-        if (x.ko) B.motifs[x.ko] = (B.motifs[x.ko] || 0) + 1;
+        if (x.ko) {
+          B.motifs[x.ko] = (B.motifs[x.ko] || 0) + 1;
+          if (/aucune taxonomie/.test(x.ko)) etat = 'sans_comptes';   // réponse de la SEC (rien de structuré déposé), pas une panne : relue dans 180 jours
+        }
         else if (!x.etranger) etat = 'domestique';
         else if (!Object.keys(x.series.revenue || {}).length) etat = 'sans_comptes';
         else {
