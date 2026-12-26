@@ -162,7 +162,30 @@ ETAPES_SUIVIES = ["incr2_vaneck", "incr3_univers_us", "incr4_comptes%", "incr5_m
                   "incr11_secteur_intl", "incr12_profil_intl"]
 
 
-def deposer(titre, morceaux, couleur, ecran):
+def vue(cands, relances, quoi, total):
+    """La carte dessinee par l'application du portefeuille : [nom, valeur, ton,
+    part de barre]. La decote est celle de la juste valeur rapide."""
+    def rang(c):
+        k = c.get("fv_sur_cours")
+        d = 1 - 1 / k if k else None
+        env = "PEA" if c.get("eligible_pea") == 1 else "CTO"
+        val = f"{env}, juste valeur n.c." if d is None else (
+            f"{env}, {'décote' if d >= 0 else 'surcote'} {abs(round(100 * d))} %")
+        return [str(c.get("nom") or c["ticker"])[:40], val, "up" if d and d > 0 else "",
+                round(max(0, min(1, (d or 0) / 0.6)), 3)]
+    lignes = [rang(c) for c in cands[:20]]
+    if len(cands) > 20:
+        lignes.append(["Autres sociétés", str(len(cands) - 20)])
+    if relances:
+        lignes.append(["Moins chères qu'au signalement"])
+        lignes += [[str(c.get("nom") or c["ticker"])[:40], f"−{round(100 * b)} %", "up"] for c, b in relances]
+    if total is not None:
+        lignes += [["Ensemble"], ["Candidates", str(total)]]
+    return {"t": quoi, "g": str(len(cands)), "gl": "société" if len(cands) < 2 else "sociétés",
+            "r": lignes, "a": "À analyser avant d'acheter" if cands or relances else "Rien à faire"}
+
+
+def deposer(titre, morceaux, couleur, ecran, carte=None):
     """Range le message dans la base : le serveur du portefeuille l'envoie dans
     l'heure (entre 8 h et 22 h) vers l'iPhone, ou vers Discord si aucun
     appareil n'est inscrit (tache `rappels`). `ecran` = la ligne courte de
@@ -171,21 +194,23 @@ def deposer(titre, morceaux, couleur, ecran):
         d1("CREATE TABLE IF NOT EXISTS alertes_screener (id INTEGER PRIMARY KEY "
            "AUTOINCREMENT, cree TEXT, titre TEXT, corps TEXT, couleur INTEGER, "
            "ecran TEXT, envoye TEXT)")
-        d1("INSERT INTO alertes_screener (cree, titre, corps, couleur, ecran) "
-           "VALUES (?, ?, ?, ?, ?)",
-           [RUN_TS, titre, json.dumps(morceaux, ensure_ascii=False), couleur, ecran])
+        migrer("alertes_screener", {"vue": "TEXT"})
+        d1("INSERT INTO alertes_screener (cree, titre, corps, couleur, ecran, vue) "
+           "VALUES (?, ?, ?, ?, ?, ?)",
+           [RUN_TS, titre, json.dumps(morceaux, ensure_ascii=False), couleur, ecran,
+            json.dumps(carte, ensure_ascii=False) if carte else None])
         return True
     except (Exception, SystemExit) as e:  # d1() sort du programme sur une erreur
         print(f"  depot impossible ({e}) — repli sur Discord")
         return False
 
 
-def envoyer(titre, corps, couleur, ecran=""):
+def envoyer(titre, corps, couleur, ecran="", carte=None):
     """Depose le message pour l'iPhone ; a defaut, l'envoie a Discord : au plus
     5 400 caracteres par message (Discord refuse au-dela de 6 000, titres
     compris), 3 800 par encadre."""
     morceaux = decouper(corps)
-    if deposer(titre, morceaux, couleur, ecran):
+    if deposer(titre, morceaux, couleur, ecran, carte):
         print(f"  message depose pour l'envoi : {titre}")
         return True
     if not WEBHOOK:
@@ -504,7 +529,8 @@ def main():
             blocs.append("**Les autres**\n" + "\n".join(compacte(c) for c in reste_r))
         blocs.append("🔴 **Watchlist, pas des idées.** Toute suite passe par `ajouter` puis l'analyse.")
         if envoyer("📋 Screener — rattrapage des amorçages", "\n\n".join(blocs), 0x3498db,
-                   f"{len(encore)} candidates"):
+                   f"{len(encore)} candidates",
+                   vue(encore, [], "Rattrapage", len(candidates))):
             for c in encore:
                 enregistrer(c, "rattrapage", "amorcage envoye en rattrapage")
             # Les amorcees qui ne passent plus sont RETIREES : si elles
@@ -531,7 +557,8 @@ def main():
                   "Calibrée pour se déclencher une à deux fois par an.*"
                   "\n\n🔴 **Watchlist, pas une idée.** L'analyse complète reste à faire.")
         if envoyer("🟢 Opportunité exceptionnelle", corps, 0x2ecc71,
-                   ", ".join(str(c.get("nom") or c["ticker"])[:30] for c in exc_neuves)):
+                   ", ".join(str(c.get("nom") or c["ticker"])[:30] for c in exc_neuves),
+                   vue(exc_neuves, [], "Opportunité exceptionnelle", None)):
             for c in exc_neuves:
                 enregistrer(c, "exception", "tout coche")
             envoyees += exc_neuves
@@ -617,7 +644,8 @@ def main():
     ecran = ", ".join(x for x in (
         f"{len(reste)} nouvelle{'s' if len(reste) > 1 else ''}" if reste else "",
         f"{len(relances)} moins chère{'s' if len(relances) > 1 else ''}" if relances else "") if x)
-    if envoyer(titre, "\n\n".join(blocs), couleur, ecran or "0 nouvelle"):
+    if envoyer(titre, "\n\n".join(blocs), couleur, ecran or "0 nouvelle",
+               vue(reste, relances, "Nouvelles candidates", len(candidates))):
         s.phase("ecriture")
         for c in lot + autres:
             enregistrer(c, "hebdo", "nouvelle candidate")
