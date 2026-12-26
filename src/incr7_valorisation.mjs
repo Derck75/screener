@@ -147,9 +147,11 @@ async function migrer(table, colonnes) {
     if (!presentes.has(nom)) { await d1(`ALTER TABLE ${table} ADD COLUMN ${nom} ${typ}`); console.log(`  migration ${table} : ${nom}`); }
 }
 
-/* Euros par unite de devise. La BCE d'abord, puis Yahoo pour les devises qu'elle ne cote pas
+/* Euros par unite de devise. La BCE d'abord, puis currency-api et Yahoo pour les devises qu'elle ne cote pas
    (TWD : 496 societes au 25/12/2026, restees sur un taux ecrit a la main ; CLP, COP, PEN, KZT, GEL...).
-   Le repli interne ne sert plus que si les deux se taisent. `demandees` : devises presentes en base. */
+   26/12/2026 — Yahoo refuse les machines de GitHub : 11 devises sans taux au premier passage. currency-api
+   (fichier quotidien, gratuit, sans cle) passe donc avant lui, controle sur les devises que la BCE cote aussi.
+   Le repli interne ne sert plus que si les trois se taisent. `demandees` : devises presentes en base. */
 export async function tauxChange(demandees = [], lire = fetch) {
   const eur = { ...EUR_PAR_UNITE_REPLI }, lues = new Set(["EUR"]);
   let source = "repli interne (BCE injoignable)";
@@ -166,15 +168,39 @@ export async function tauxChange(demandees = [], lire = fetch) {
       if (n >= 10) source = `BCE du ${date || "?"} (${n} devises)`;
     }
   } catch { /* repli */ }
-  const parYahoo = [], muettes = [];
+  const parYahoo = [], parApi = [], muettes = [];
+  const api = await tauxApi(lues.size > 1 ? eur : null, lire);
   for (const d of new Set([...Object.keys(EUR_PAR_UNITE_REPLI), ...demandees])) {
     if (lues.has(d) || !/^[A-Z]{3}$/.test(d)) continue;
-    const v = await tauxYahoo(d, lire);
     // Un taux a plus de 35 % du repli est une erreur de cotation, pas un mouvement de change.
-    if (v && (!EUR_PAR_UNITE_REPLI[d] || Math.abs(v / EUR_PAR_UNITE_REPLI[d] - 1) <= 0.35)) { eur[d] = v; parYahoo.push(d); }
+    const plausible = v => v > 0 && (!EUR_PAR_UNITE_REPLI[d] || Math.abs(v / EUR_PAR_UNITE_REPLI[d] - 1) <= 0.35);
+    if (plausible(api[d])) { eur[d] = api[d]; parApi.push(d); continue; }
+    const v = await tauxYahoo(d, lire);
+    if (plausible(v)) { eur[d] = v; parYahoo.push(d); }
     else muettes.push(d);
   }
-  return { eur, source, parYahoo, muettes };
+  return { eur, source, parApi, parYahoo, muettes };
+}
+
+/* currency-api, un seul fichier pour toutes les devises. Refuse en bloc s'il a plus de sept jours, ou s'il
+   s'ecarte de plus de 2 % de la BCE sur l'une des quatre grandes devises. BCE muette : juge au seul repli. */
+export const API_CHANGE = ["https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/eur.json",
+  "https://latest.currency-api.pages.dev/v1/currencies/eur.json"];
+async function tauxApi(bce, lire) {
+  for (const url of API_CHANGE) {
+    try {
+      const r = await lire(url, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (!(Date.now() - Date.parse(j?.date) < 7 * 86400e3)) continue;
+      const taux = {};
+      for (const [d, v] of Object.entries(j.eur || {})) if (Number(v) > 0) taux[d.toUpperCase()] = 1 / Number(v);
+      const temoins = ["USD", "GBP", "JPY", "CHF"];
+      if (temoins.some(d => !taux[d] || (bce && Math.abs(taux[d] / bce[d] - 1) > 0.02))) continue;
+      return taux;
+    } catch { /* adresse suivante */ }
+  }
+  return {};
 }
 
 /* Un taux de moins de sept jours, dans la devise demandee, ou rien. */
@@ -359,8 +385,8 @@ export async function main() {
   if (figes) compte("cours_figes_ecartes", figes);
 
   const enBase = (await d1("SELECT DISTINCT devise_comptes d FROM societe WHERE devise_comptes IS NOT NULL"))[0].results.map(x => x.d);
-  const { eur, source, parYahoo, muettes } = await tauxChange(enBase);
-  console.log(`change : ${source} ; Yahoo : ${parYahoo.join(" ") || "aucune"} ; sans taux du jour : ${muettes.join(" ") || "aucune"}`);
+  const { eur, source, parApi, parYahoo, muettes } = await tauxChange(enBase);
+  console.log(`change : ${source} ; currency-api : ${parApi.join(" ") || "aucune"} ; Yahoo : ${parYahoo.join(" ") || "aucune"} ; sans taux du jour : ${muettes.join(" ") || "aucune"}`);
   if (muettes.length) compte("change_sans_taux_du_jour", muettes.length);
   if (/repli/.test(source)) compte("change_repli");
 
