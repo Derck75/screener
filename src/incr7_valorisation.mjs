@@ -384,6 +384,14 @@ export async function main() {
     + `WHERE ${FIGE} AND (bande_n IS NOT NULL OR n_ratio IS NOT NULL OR capi_eur IS NOT NULL OR fv_sur_cours IS NOT NULL)`, [RUN_TS]))[0].meta?.changes || 0;
   if (figes) compte("cours_figes_ecartes", figes);
 
+  /* COMPTES PERIMES (26/12/2026). Fresenius Medical Care (ligne SEC) etait valorisee au cours du jour sur son
+     benefice de 2016 : la societe n'y depose plus de comptes lisibles. Dernier exercice clos depuis plus de
+     trente mois environ : aucun ratio de prix, comme pour un cours fige. */
+  const PERIMES = t => `COALESCE((SELECT MAX(c.exercice) FROM comptes2 c WHERE c.ticker = ${t}.ticker), 9999) < CAST(strftime('%Y', 'now', '-30 months') AS INTEGER)`;
+  const perimes = (await d1(`UPDATE metriques SET ${COLS.map(c => `${c} = NULL`).join(", ")}, maj_valorisation = ? `
+    + `WHERE (bande_n IS NOT NULL OR n_ratio IS NOT NULL OR capi_eur IS NOT NULL OR fv_sur_cours IS NOT NULL) AND ${PERIMES("metriques")}`, [RUN_TS]))[0].meta?.changes || 0;
+  if (perimes) compte("comptes_perimes_ecartes", perimes);
+
   const enBase = (await d1("SELECT DISTINCT devise_comptes d FROM societe WHERE devise_comptes IS NOT NULL"))[0].results.map(x => x.d);
   const { eur, source, parApi, parYahoo, muettes } = await tauxChange(enBase);
   console.log(`change : ${source} ; currency-api : ${parApi.join(" ") || "aucune"} ; Yahoo : ${parYahoo.join(" ") || "aucune"} ; sans taux du jour : ${muettes.join(" ") || "aucune"}`);
@@ -395,7 +403,7 @@ export async function main() {
     const r = (await d1("SELECT m.ticker, m.cours, m.fcf_depart, m.dette_nette, m.epv_capitaux, m.eva_capitaux, "
       + "m.croissance_demontree, m.fcf_divergence, m.base_creux, m.rn_dernier, m.nopat_dernier, m.n_ex_total, m.ca_cagr, m.ca_cagr5, m.profil_type, m.roic_median, m.roic_organique, m.biais_acquereur, s.capitalisation, s.eligible_pea, s.devise_comptes, s.dette_douteuse "
       + "FROM metriques m JOIN societe s ON s.ticker = m.ticker "
-      + `WHERE m.exclusion IS NULL AND m.cours IS NOT NULL AND NOT COALESCE(m.${FIGE}, 0) ORDER BY m.ticker LIMIT 5000 OFFSET ?`, [p * 5000]))[0].results;
+      + `WHERE m.exclusion IS NULL AND m.cours IS NOT NULL AND NOT COALESCE(m.${FIGE}, 0) AND NOT (${PERIMES("m")}) ORDER BY m.ticker LIMIT 5000 OFFSET ?`, [p * 5000]))[0].results;
     if (!r.length) break;
     lignes.push(...r);
   }

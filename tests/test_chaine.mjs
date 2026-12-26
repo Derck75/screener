@@ -78,7 +78,12 @@ const V = await import(new URL('../src/incr7_valorisation.mjs', import.meta.url)
 // Cours fige : un rang ancien doit etre efface, les autres cours restent.
 for (const c of ['maj_cours TEXT', 'bande_n TEXT']) try { db.exec('ALTER TABLE metriques ADD COLUMN ' + c); } catch { /* deja la */ }
 db.prepare("UPDATE metriques SET maj_cours = CASE WHEN ticker = 'CYCL' THEN '2026-09-01T00:00:00Z' ELSE '2026-09-30T16:00:00Z' END, bande_n = CASE WHEN ticker = 'CYCL' THEN 'vert' END").run();
+// Comptes perimes : dernier exercice trop ancien, aucun ratio au cours du jour (Fresenius Medical Care, 2016).
+db.exec("INSERT INTO comptes2 (ticker, exercice, revenue) VALUES ('VIEUX', 2016, 1e9)");
+db.exec("INSERT INTO societe (ticker, nom, capitalisation) VALUES ('VIEUX', 'Vieux comptes', 1e10)");
+db.exec("INSERT INTO metriques (ticker, cours, maj_cours, fcf_depart, rn_dernier, bande_n) VALUES ('VIEUX', 10, '2026-09-30T16:00:00Z', 5e8, 6e8, 'vert')");
 await V.main();
+verifier(M('VIEUX').bande_n === null && M('VIEUX').capi_eur === null && M('VIEUX').per_courant === null, 'comptes de 2016 : aucun ratio de prix');
 verifier(M('CYCL').bande_n === null && M('CYCL').capi_eur === null && M('MSFT').capi_eur > 0, 'cours figé depuis plus de dix jours : ratios effacés, les autres gardés');
 verifier(/intérêts/.test(V.valoriser({ ticker: 'ZZZ', capitalisation: 1e10, fcf_depart: 5e8, dette_douteuse: 1 }, { USD: 0.9 }).n_note), 'dette démentie par les intérêts : aucun ratio');
 const msft = M('MSFT');
