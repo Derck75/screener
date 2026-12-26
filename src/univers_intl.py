@@ -47,6 +47,8 @@ EN_EUR = {"EUR": 1.0, "SEK": 0.090, "NOK": 0.085, "DKK": 0.134,
           "KRW": 0.00063, "TWD": 0.027, "CAD": 0.63,
           "AUD": 0.60, "HKD": 0.118, "ZAR": 0.051}
 
+USD_EN_EUR = 0.86   # meme usage : comparer des tailles, jamais valoriser
+
 # Bandes de taille, en euros. Elles ne filtrent pas : elles ETIQUETTENT, pour
 # que la couverture des donnees se mesure bande par bande. C'est ce qui dira
 # si les petites capitalisations sont exploitables ou seulement bruyantes.
@@ -296,7 +298,10 @@ def charger_sec():
             f"https://api.cloudflare.com/client/v4/accounts/{a}/d1/database/{b}/query",
             data=json.dumps({"sql": "SELECT s.ticker, s.nom FROM societe s WHERE s.cik IS NOT NULL "
                                     "AND EXISTS (SELECT 1 FROM comptes2 c WHERE c.ticker = s.ticker "
-                                    "AND c.source = 'frames') "
+                                    "AND c.source = 'frames' "
+                                    # Un depot ancien ne couvre plus la societe : Fresenius
+                                    # Medical Care (2014-2016) masquait FME.DE.
+                                    "AND c.exercice >= CAST(strftime('%Y', 'now') AS INTEGER) - 3) "
                                     "ORDER BY s.ticker LIMIT 2000 OFFSET ?",
                              "params": [page * 2000]}).encode(),
             headers={"Authorization": f"Bearer {t}", "Content-Type": "application/json"})
@@ -322,6 +327,44 @@ def charger_sec():
         page += 1
     print(f"  {len(noms)} noms de deposants SEC charges pour la detection")
     return noms
+
+
+def charger_etat():
+    """(tickers SANS PAGE de comptes, {ticker SEC: capitalisation en USD}).
+
+    26/12/2026 — POURQUOI : StockAnalysis ne sert les comptes que sur la
+    cotation d'origine et rend 404 sur les autres. Une ligne deja constatee en
+    404 n'est donc pas la cotation a retenir ; elle ne doit plus prendre le nom
+    de la societe. E.ON, Lufthansa, Deutsche Bank (Budapest), Zalando
+    (Varsovie) ou Volkswagen et Henkel (action ordinaire) masquaient ainsi leur
+    ligne Xetra, seule a porter des comptes."""
+    a, b, t = (os.environ.get(k) for k in ("CF_ACCOUNT", "CF_DB", "CF_TOKEN"))
+    if not all((a, b, t)):
+        return set(), {}
+    req = urllib.request.Request(
+        f"https://api.cloudflare.com/client/v4/accounts/{a}/d1/database/{b}/query",
+        data=json.dumps({"sql": "SELECT ticker, CASE WHEN cik IS NULL THEN NULL ELSE capitalisation END AS cap "
+                                "FROM societe WHERE (cik IS NULL AND comptes_maj IS NULL AND sans_sa_motif = '404') "
+                                "OR (cik IS NOT NULL AND capitalisation > 0)"}).encode(),
+        headers={"Authorization": f"Bearer {t}", "Content-Type": "application/json"})
+    try:
+        r = json.loads(urllib.request.urlopen(req, timeout=90).read())["result"][0]["results"]
+    except Exception as e:
+        print(f"  etat des lignes illisible : {type(e).__name__} — regle ancienne (premiere vue retenue)")
+        return set(), {}
+    morts = {l["ticker"] for l in r if l["cap"] is None}
+    print(f"  {len(morts)} lignes sans page de comptes : elles ne retiennent plus le nom de la societe")
+    return morts, {l["ticker"]: l["cap"] for l in r if l["cap"] is not None}
+
+
+def meme_societe(cap_a, cap_b):
+    """Deux lignes de meme NOM sont-elles la meme societe ? La capitalisation
+    lue est celle de la societe entiere : a plus d'un facteur 3 d'ecart, ce
+    sont des homonymes — Merck KGaA et Merck & Co, Continental (pneus) et
+    Continental Holdings (Taiwan). Sans capitalisation, on suppose que oui."""
+    if not cap_a or not cap_b:
+        return True
+    return 1 / 3 <= cap_a / cap_b <= 3
 
 
 def main():
@@ -370,6 +413,7 @@ def main():
 
     print("\n[univers SEC]")
     sec = charger_sec() if a.d1 else {}
+    morts, caps_sec = charger_etat() if a.d1 else (set(), {})
 
     print("\n[places]")
     vus, resume, bandes_tot, retenues_globales = {}, [], {}, []
@@ -391,9 +435,9 @@ def main():
             continue
 
         avec_cap = sum(1 for l in lignes if l["cap"])
-        secondaires = doublons = retenues = etrangeres = mixtes_doubles = 0
+        secondaires = doublons = retenues = etrangeres = mixtes_doubles = homonymes = 0
         mixte = code in MIXTES
-        gardees = []
+        gardees, homonymes_vus = [], []
         for l in lignes:
             l["cap_eur"] = l["cap"] * taux if l["cap"] else None
             l["bande"] = next((b for s_, b in BANDES if (l["cap_eur"] or 0) >= s_), "micro")
@@ -412,11 +456,18 @@ def main():
                 etrangeres += 1        # lignes internationales du LSE
                 continue
             if n in sec:
-                secondaires += 1          # cotation secondaire d'un deposant SEC
-                continue
-            if n in vus:
+                cap_sec = caps_sec.get(sec[n])
+                if meme_societe(l["cap_eur"], cap_sec * USD_EN_EUR if cap_sec else None):
+                    secondaires += 1      # cotation secondaire d'un deposant SEC
+                    continue
+                homonymes += 1
+                homonymes_vus.append(f"{l['sym']} ({l['nom'][:30]}, {(l['cap_eur'] or 0) / 1e9:.1f} Md) / {sec[n]}")
+            # Lignes deja retenues sous ce nom, homonymes mis a part.
+            tenants = [c for c, _, cap in vus.get(n, []) if meme_societe(l["cap_eur"], cap)]
+            meme_place = any(c == code for c, _, _ in vus.get(n, []))
+            if tenants or meme_place:
                 # MEME PLACE : une autre classe de titres (preferentielles
-                # coreennes, VOW/VOW3) — la premiere, la plus grosse, suffit.
+                # coreennes) — la premiere, la plus grosse, suffit.
                 # PLACE MIXTE apres une place d'ORIGINE : cotation secondaire
                 # (Shell sur Xetra) — ecartee, comme avant.
                 # PARTOUT AILLEURS, les deux sont ecrites et l'ISIN tranche a
@@ -425,16 +476,18 @@ def main():
                 # Amsterdam, comptes en 404), AstraZeneca (Stockholm), Toyota
                 # (ligne internationale de Londres) n'avaient AUCUN compte —
                 # leur cotation d'origine n'etait jamais ecrite.
-                premiere = vus[n][0]
-                if premiere == code or (mixte and premiere not in MIXTES):
+                if meme_place or (mixte and any(c not in MIXTES for c in tenants)):
                     doublons += 1
                     continue
                 mixtes_doubles += 1
-            vus.setdefault(n, (code, l["sym"]))
             # POINT FINAL RETIRE : Londres sert « BA. », « RR. », « BP. ». Le
             # point devenait un tiret — « BA-.L » — et le ticker n'existait ni
             # chez Yahoo ni chez StockAnalysis (BAE Systems est LON:BA).
             l["ticker"] = l["sym"].rstrip(".").replace(".", "-") + suffixe
+            # Une ligne sans page de comptes reste ecrite, mais ne retient pas
+            # le nom : la suivante (VOW3 apres VOW, EOAN apres Budapest) entre.
+            if l["ticker"] not in morts:
+                vus.setdefault(n, []).append((code, l["sym"], l["cap_eur"]))
             if mixte:
                 l["pays"], l["pea"], l["devise"] = None, None, devise
                 l["source"] = "place mixte — siege a lire (profil StockAnalysis, increment 12)"
@@ -452,8 +505,11 @@ def main():
             continue
         print(f"{code:5} {pays}  {len(lignes):4} lues sur {npages} page(s){tronque} · {avec_cap} avec capi · "
               f"{secondaires} secondaires · {etrangeres} etrangeres · "
-              f"{doublons} doublons · {mixtes_doubles} doubles (ISIN a trancher) · {retenues} retenues"
+              f"{doublons} doublons · {mixtes_doubles} doubles (ISIN a trancher) · "
+              f"{homonymes} homonymes d'un deposant SEC · {retenues} retenues"
               f"{'  [PEA]' if elig else ''}")
+        if homonymes_vus:
+            print("        homonymes : " + " · ".join(homonymes_vus[:60]))
         for l in gardees[:3]:
             cap = f"{l['cap_eur'] / 1e9:.1f} Md€" if l.get("cap_eur") else "n.c."
             print(f"        {l['sym']:9} -> {l['sym'].replace('.', '-') + suffixe:14}"
@@ -474,8 +530,8 @@ def main():
             if not k2.startswith(k[:10]) or k == k2:
                 continue
             if len(k) >= 10 and (k in k2 or k2 in k):
-                print(f"  {vus[k][0]}:{vus[k][1]:9} « {k[:28]} »   ~   "
-                      f"{vus[k2][0]}:{vus[k2][1]:9} « {k2[:28]} »")
+                print(f"  {vus[k][0][0]}:{vus[k][0][1]:9} « {k[:28]} »   ~   "
+                      f"{vus[k2][0][0]}:{vus[k2][0][1]:9} « {k2[:28]} »")
                 signales += 1
             break
     if not signales:
