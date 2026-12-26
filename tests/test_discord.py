@@ -21,6 +21,7 @@ def d1(sql, params=None, lignes=0, table=None):
 commun.d1 = D.d1 = d1
 journaux = []
 D.journal = lambda *a, **k: journaux.append(a)
+vrai_migrer = commun.migrer
 D.migrer = lambda *a, **k: []
 # candidates
 for i, (t, pea) in enumerate([("AAA", 1), ("BBB", 0), ("CCC", 1), ("DDD", 0)]):
@@ -37,7 +38,7 @@ db.execute("INSERT INTO runs (debut, etape, statut, canari) VALUES (strftime('%Y
 D.WEBHOOK = ""
 vrai_envoyer = D.envoyer
 envois = []
-D.envoyer = (lambda f: (lambda t, c, k, e="": (envois.append((t, c)), True)[1]))(D.envoyer)
+D.envoyer = (lambda f: (lambda t, c, k, e="", v=None: (envois.append((t, c)), True)[1]))(D.envoyer)
 sys.argv = ["x", "--rattrapage"]
 D.main()
 ECHECS = []
@@ -62,11 +63,13 @@ ok(compter() == avant - 1, f"bande en reserve (§11) : plus candidate ({avant} -
 # depot pour l'iPhone : rien vers Discord tant que la base accepte ; repli sinon
 import json
 postes = []
+D.migrer = vrai_migrer
 D._poster = lambda charge: (postes.append(charge), True)[1]
 D.WEBHOOK = "https://exemple.invalid/w"
-ok(vrai_envoyer("Titre", "corps", 1, "3 nouvelles") and not postes, "message depose, rien vers Discord")
+ok(vrai_envoyer("Titre", "corps", 1, "3 nouvelles", D.vue([{"ticker": "AAA", "nom": "Alpha", "eligible_pea": 1, "fv_sur_cours": 1.25}], [], "Nouvelles", 9)) and not postes, "message depose, rien vers Discord")
 l = dict(db.execute("SELECT * FROM alertes_screener").fetchone())
-ok(json.loads(l["corps"]) == ["corps"] and l["ecran"] == "3 nouvelles" and l["envoye"] is None, "ligne lisible par le serveur")
+ok(json.loads(l["corps"]) == ["corps"] and l["ecran"] == "3 nouvelles" and l["envoye"] is None
+   and json.loads(l["vue"])["r"][0] == ["Alpha", "PEA, décote 20 %", "up", 0.333], "ligne lisible par le serveur")
 def panne(*a, **k):
     raise SystemExit("base en panne")
 D.d1 = panne
