@@ -40,7 +40,7 @@ node src/test_noyau.mjs                        # verdicts attendus, avant tout c
 | C métriques | `incr5_metriques.mjs` → `incr6_prix.py` → `incr7_valorisation.mjs` | quotidien | `metriques` |
 | C photo du mois | `incr16_photo.py` | une fois par mois, après la valorisation | `photo_mois` : cours, qualité et valorisation du jour, sociétés disparues comprises |
 | B et I | `commun.archiver_retraitements` | à chaque relecture | `comptes_avant` : ancienne valeur d'un compte retraité |
-| L discord | `incr10_discord.py` | exception 17 h lun.-sam., hebdo dimanche 18 h | `notifications` |
+| L discord | `incr10_discord.py` | exception 17 h lun.-sam., hebdo dimanche 18 h | `notifications`, `alertes_screener` (messages envoyés par le serveur du portefeuille, iPhone ou Discord) |
 | W travaux lourds | `lourd/lourd.mjs` | quotidien + à la demande du worker | KV du worker (voir plus bas) |
 | F tests | `test_noyau.mjs`, `test_places.py`, `tests/test_chaine.mjs` | à chaque push dans `src/`, `tests/`, `outils/` | rien |
 
