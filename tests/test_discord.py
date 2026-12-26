@@ -35,8 +35,9 @@ for st in ["OK", "PANNE", "PANNE", "PANNE"]:
     db.execute("INSERT INTO runs (debut, etape, statut, canari) VALUES (datetime('now'), 'incr11_secteur_intl', ?, 'X')", (st,))
 db.execute("INSERT INTO runs (debut, etape, statut, canari) VALUES (strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'incr5_metriques', 'OK', 'VERT')")
 D.WEBHOOK = ""
+vrai_envoyer = D.envoyer
 envois = []
-D.envoyer = (lambda f: (lambda t, c, k: (envois.append((t, c)), True)[1]))(D.envoyer)
+D.envoyer = (lambda f: (lambda t, c, k, e="": (envois.append((t, c)), True)[1]))(D.envoyer)
 sys.argv = ["x", "--rattrapage"]
 D.main()
 ECHECS = []
@@ -58,4 +59,16 @@ compter = lambda: db.execute("SELECT COUNT(*) FROM metriques m JOIN societe s ON
 avant = compter()
 db.execute("UPDATE metriques SET bande_n = 'reserve' WHERE ticker = 'AAA'")
 ok(compter() == avant - 1, f"bande en reserve (§11) : plus candidate ({avant} -> {compter()})")
+# depot pour l'iPhone : rien vers Discord tant que la base accepte ; repli sinon
+import json
+postes = []
+D._poster = lambda charge: (postes.append(charge), True)[1]
+D.WEBHOOK = "https://exemple.invalid/w"
+ok(vrai_envoyer("Titre", "corps", 1, "3 nouvelles") and not postes, "message depose, rien vers Discord")
+l = dict(db.execute("SELECT * FROM alertes_screener").fetchone())
+ok(json.loads(l["corps"]) == ["corps"] and l["ecran"] == "3 nouvelles" and l["envoye"] is None, "ligne lisible par le serveur")
+def panne(*a, **k):
+    raise SystemExit("base en panne")
+D.d1 = panne
+ok(vrai_envoyer("Titre", "corps", 1) and len(postes) == 1, "base en panne : Discord prend le relais")
 sys.exit(1 if ECHECS else 0)

@@ -162,10 +162,32 @@ ETAPES_SUIVIES = ["incr2_vaneck", "incr3_univers_us", "incr4_comptes%", "incr5_m
                   "incr11_secteur_intl", "incr12_profil_intl"]
 
 
-def envoyer(titre, corps, couleur):
-    """Envoie un ou plusieurs messages : au plus 5 400 caracteres par message
-    (Discord refuse au-dela de 6 000, titres compris), 3 800 par encadre."""
+def deposer(titre, morceaux, couleur, ecran):
+    """Range le message dans la base : le serveur du portefeuille l'envoie dans
+    l'heure (entre 8 h et 22 h) vers l'iPhone, ou vers Discord si aucun
+    appareil n'est inscrit (tache `rappels`). `ecran` = la ligne courte de
+    l'ecran verrouille. Rend False si la base refuse : Discord prend le relais."""
+    try:
+        d1("CREATE TABLE IF NOT EXISTS alertes_screener (id INTEGER PRIMARY KEY "
+           "AUTOINCREMENT, cree TEXT, titre TEXT, corps TEXT, couleur INTEGER, "
+           "ecran TEXT, envoye TEXT)")
+        d1("INSERT INTO alertes_screener (cree, titre, corps, couleur, ecran) "
+           "VALUES (?, ?, ?, ?, ?)",
+           [RUN_TS, titre, json.dumps(morceaux, ensure_ascii=False), couleur, ecran])
+        return True
+    except (Exception, SystemExit) as e:  # d1() sort du programme sur une erreur
+        print(f"  depot impossible ({e}) — repli sur Discord")
+        return False
+
+
+def envoyer(titre, corps, couleur, ecran=""):
+    """Depose le message pour l'iPhone ; a defaut, l'envoie a Discord : au plus
+    5 400 caracteres par message (Discord refuse au-dela de 6 000, titres
+    compris), 3 800 par encadre."""
     morceaux = decouper(corps)
+    if deposer(titre, morceaux, couleur, ecran):
+        print(f"  message depose pour l'envoi : {titre}")
+        return True
     if not WEBHOOK:
         print("  DISCORD_WEBHOOK absent — message affiche, pas envoye")
         print(f"\n=== {titre} ===\n" + "\n---\n".join(morceaux) + "\n")
@@ -481,7 +503,8 @@ def main():
         if reste_r:
             blocs.append("**Les autres**\n" + "\n".join(compacte(c) for c in reste_r))
         blocs.append("🔴 **Watchlist, pas des idées.** Toute suite passe par `ajouter` puis l'analyse.")
-        if envoyer("📋 Screener — rattrapage des amorçages", "\n\n".join(blocs), 0x3498db):
+        if envoyer("📋 Screener — rattrapage des amorçages", "\n\n".join(blocs), 0x3498db,
+                   f"{len(encore)} candidates"):
             for c in encore:
                 enregistrer(c, "rattrapage", "amorcage envoye en rattrapage")
             # Les amorcees qui ne passent plus sont RETIREES : si elles
@@ -507,7 +530,8 @@ def main():
                   "score de moat maximal avec une croissance réalisée d'au moins 6 %. "
                   "Calibrée pour se déclencher une à deux fois par an.*"
                   "\n\n🔴 **Watchlist, pas une idée.** L'analyse complète reste à faire.")
-        if envoyer("🟢 Opportunité exceptionnelle", corps, 0x2ecc71):
+        if envoyer("🟢 Opportunité exceptionnelle", corps, 0x2ecc71,
+                   ", ".join(str(c.get("nom") or c["ticker"])[:30] for c in exc_neuves)):
             for c in exc_neuves:
                 enregistrer(c, "exception", "tout coche")
             envoyees += exc_neuves
@@ -590,7 +614,10 @@ def main():
         titre, couleur = "📋 Screener — rien à signaler", 0x95a5a6
     blocs.append(sante())
 
-    if envoyer(titre, "\n\n".join(blocs), couleur):
+    ecran = ", ".join(x for x in (
+        f"{len(reste)} nouvelle{'s' if len(reste) > 1 else ''}" if reste else "",
+        f"{len(relances)} moins chère{'s' if len(relances) > 1 else ''}" if relances else "") if x)
+    if envoyer(titre, "\n\n".join(blocs), couleur, ecran or "0 nouvelle"):
         s.phase("ecriture")
         for c in lot + autres:
             enregistrer(c, "hebdo", "nouvelle candidate")
