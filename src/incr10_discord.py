@@ -21,6 +21,7 @@ de drapeau d'hygiene seul. Et le statut reste WATCHLIST — le screener designe
 ou regarder, il ne conclut pas.
 """
 
+import re
 import argparse
 import json
 import os
@@ -162,27 +163,72 @@ ETAPES_SUIVIES = ["incr2_vaneck", "incr3_univers_us", "incr4_comptes%", "incr5_m
                   "incr11_secteur_intl", "incr12_profil_intl"]
 
 
-def vue(cands, relances, quoi, total):
-    """La carte dessinee par l'application du portefeuille : [nom, valeur, ton,
-    part de barre]. La decote est celle de la juste valeur rapide."""
-    def rang(c):
-        k = c.get("fv_sur_cours")
-        d = 1 - 1 / k if k else None
-        env = "PEA" if c.get("eligible_pea") == 1 else "CTO"
-        val = f"{env}, juste valeur n.c." if d is None else (
-            f"{env}, {'décote' if d >= 0 else 'surcote'} {abs(round(100 * d))} %")
-        return [str(c.get("nom") or c["ticker"])[:40], val, "up" if d and d > 0 else "",
-                round(max(0, min(1, (d or 0) / 0.6)), 3)]
-    lignes = [rang(c) for c in cands[:20]]
+DRAPEAU = {"cyclique": "Cyclique", "flux_atypique": "FCF atypique", "split": "Division d'actions", "marge_aberrante": "Marge à vérifier"}
+SOCIETE = re.compile(r"[\s,]+(ltd|limited|plc|inc|corp|corporation|\(publ\)|sp[oó]lka akcyjna|s\.?a\.?|n\.?v\.?|ab)\.?(?=\s*(\(publ\))?$).*$", re.I)
+MONNAIE = {"": "$", ".L": "p", ".T": "¥"}
+
+
+def nom(c):
+    return SOCIETE.sub("", str(c.get("nom") or c["ticker"])).strip()[:40]
+
+
+def attention(c):
+    """Les points d'attention d'une societe, en deux ou trois mots chacun."""
+    n = c.get("n_ex_total") or 0
+    l = [f"Historique {n} ans"] if n < 8 else []
+    for x in str(c.get("fv_note") or "").split(", "):
+        if x and x != "historique court":
+            l.append(x[0].upper() + x[1:])
+    l += [DRAPEAU.get(x, x.replace("_", " ").capitalize()) for x in str(c.get("drapeaux") or "").split(",") if x]
+    if (c.get("part_tresorerie") or 0) >= 0.4:
+        l.append(f"Trésorerie {round(100 * c['part_tresorerie'])} % du prix")
+    return l
+
+
+def fiche(c):
+    """27/12/2026 — une societe telle que l'application la dessine : t = symbole,
+    n = nom sans forme juridique, q = enveloppe et activite, c = cours, jv = juste valeur, d = decote en %
+    (negative : surcote), p = cours / juste valeur, k = [icone, nom, valeur, dessous],
+    m = moat [note, sur], w = points d'attention. Tout est calcule ici."""
+    t = c["ticker"]
+    place = "." + t.split(".")[-1] if "." in t else ""
+    dev = MONNAIE.get(place) or DEVISE_PLACE.get(place, "€")
+    prix = lambda x: (f"{x:,.0f}" if x >= 1000 else f"{x:,.2f}").replace(",", "\u202f").replace(".", ",") + "\u00a0" + dev
+    pct = lambda x: "n.c." if x is None else ("−" if round(x) < 0 else "+" if round(x) > 0 else "") + f"{abs(round(x))} %"
+    k, cours = c.get("fv_sur_cours"), c.get("cours")
+    q = ["PEA" if c.get("eligible_pea") == 1 else "CTO", activite(c.get("secteur"))]
+    q += ["Forte croissance"] if c.get("forte_croissance") == 1 else []
+    q += ["VanEck"] if c.get("vaneck") else []
+    f = {"t": t, "n": nom(c), "q": [x for x in q if x],
+         "k": [["cr", "Payée", pct(c.get("croissance_implicite")), "croissance"],
+               ["cr", "Réalisée", pct(c.get("croissance_demontree")), "croissance"],
+               ["ro", "ROIC", "n.c." if c.get("roic_median") is None else f"{round(c['roic_median'])} %",
+                f"> 9 %, {c.get('n_ex_roic_sup_seuil', '?')} ans sur {c.get('n_ex_total', '?')}"]],
+         "m": [c.get("score_moat") or 0, c.get("score_moat_max") or 0], "w": attention(c)}
+    if cours:
+        f["c"] = prix(cours)
+    if k and cours:
+        f["jv"] = prix(cours * k)
+    if k:
+        f.update(d=round(100 * (1 - 1 / k)), p=round(min(1, 1 / k), 3))
+    return f
+
+
+def vue(cands, relances, quoi, total, retard=False):
+    """La carte dessinee par l'application du portefeuille : s = une fiche par
+    societe (vingt au plus), r = lignes [nom, valeur, ton, part de barre, symbole]."""
+    lignes = []
     if len(cands) > 20:
         lignes.append(["Autres sociétés", str(len(cands) - 20)])
     if relances:
         lignes.append(["Moins chères qu'au signalement"])
-        lignes += [[str(c.get("nom") or c["ticker"])[:40], f"−{round(100 * b)} %", "up"] for c, b in relances]
-    if total is not None:
-        lignes += [["Ensemble"], ["Candidates", str(total)]]
-    return {"t": quoi, "g": str(len(cands)), "gl": "société" if len(cands) < 2 else "sociétés",
-            "r": lignes, "a": "À analyser avant d'acheter" if cands or relances else "Rien à faire"}
+        lignes += [[nom(c), f"−{round(100 * b)} %", "up", None, c["ticker"]] for c, b in relances]
+    if retard:
+        lignes += [["Données", "En retard ou en échec", "w"]]
+    gl = "société" if len(cands) < 2 else "sociétés"
+    return {"t": quoi, "g": str(len(cands)), "gl": gl if total is None else f"{gl}, sur {total} candidates",
+            "s": [fiche(c) for c in cands[:20]], "r": lignes,
+            "a": "À analyser avant d'acheter" if cands or relances else "Rien à faire"}
 
 
 def deposer(titre, morceaux, couleur, ecran, carte=None):
@@ -293,6 +339,9 @@ ACTIVITE = {
     "special industry machinery, nec": "Machines industrielles",
     "wholesale-electronic parts & equipment, nec": "Distribution électronique",
     "services-business services, nec": "Services aux entreprises",
+    "services-computer programming services": "Services numériques",
+    "security brokers, dealers & flotation companies": "Courtage",
+    "investment advice": "Gestion d'actifs",
 }
 
 
@@ -639,13 +688,14 @@ def main():
         blocs.append("*Aucune nouvelle candidate. Dans un marché haut, c'est le cas "
                      "de base — pas un défaut du dispositif.*")
         titre, couleur = "📋 Screener — rien à signaler", 0x95a5a6
-    blocs.append(sante())
+    etat = sante()
+    blocs.append(etat)
 
     ecran = ", ".join(x for x in (
         f"{len(reste)} nouvelle{'s' if len(reste) > 1 else ''}" if reste else "",
         f"{len(relances)} moins chère{'s' if len(relances) > 1 else ''}" if relances else "") if x)
     if envoyer(titre, "\n\n".join(blocs), couleur, ecran or "0 nouvelle",
-               vue(reste, relances, "Nouvelles candidates", len(candidates))):
+               vue(reste, relances, "Nouvelles candidates", len(candidates), not etat.startswith("✅"))):
         s.phase("ecriture")
         for c in lot + autres:
             enregistrer(c, "hebdo", "nouvelle candidate")

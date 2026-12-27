@@ -69,7 +69,17 @@ D.WEBHOOK = "https://exemple.invalid/w"
 ok(vrai_envoyer("Titre", "corps", 1, "3 nouvelles", D.vue([{"ticker": "AAA", "nom": "Alpha", "eligible_pea": 1, "fv_sur_cours": 1.25}], [], "Nouvelles", 9)) and not postes, "message depose, rien vers Discord")
 l = dict(db.execute("SELECT * FROM alertes_screener").fetchone())
 ok(json.loads(l["corps"]) == ["corps"] and l["ecran"] == "3 nouvelles" and l["envoye"] is None
-   and json.loads(l["vue"])["r"][0] == ["Alpha", "PEA, décote 20 %", "up", 0.333], "ligne lisible par le serveur")
+   and json.loads(l["vue"])["s"][0]["d"] == 20 and json.loads(l["vue"])["gl"] == "société, sur 9 candidates", "carte lisible par l'application")
+f = D.fiche({"ticker": "IMB.L", "nom": "Imperial Brands PLC", "secteur": "Tabac", "cours": 3835, "fv_sur_cours": 1.38507, "croissance_implicite": 3.95, "croissance_demontree": 11.4, "roic_median": 19.1,
+             "n_ex_roic_sup_seuil": 6, "n_ex_total": 6, "score_moat": 5, "score_moat_max": 5, "fv_note": "croissance plafonnée à 15 %, historique court", "drapeaux": "cyclique,flux_atypique"})
+ok(f["t"] == "IMB.L" and f["c"] == "3\u202f835\u00a0p" and f["jv"] == "5\u202f312\u00a0p" and f["d"] == 28 and f["p"] == 0.722 and f["k"][0][2] == "+4 %", "fiche : cours, juste valeur, decote, croissance")
+ok([D.fiche({"ticker": "X", "nom": x})["n"] for x in ("Sweco AB (publ)", "WIPRO LTD", "Synektik Spólka Akcyjna", "BRP Inc.", "Adyen N.V.", "Visa")] == ["Sweco", "WIPRO", "Synektik", "BRP", "Adyen", "Visa"], "noms sans forme juridique")
+ok(f["w"] == ["Historique 6 ans", "Croissance plafonnée à 15 %", "Cyclique", "FCF atypique"], "fiche : points d'attention en clair, sans doublon")
+n = D.fiche({"ticker": "X", "nom": None, "cours": None, "fv_sur_cours": None})
+ok("jv" not in n and n["n"] == "X" and n["k"][2][2] == "n.c.", "fiche sans chiffres : n.c., jamais d'erreur")
+v = D.vue([{"ticker": f"T{i}", "nom": "Une société au nom très long " + str(i), "cours": 12.5, "fv_sur_cours": 0.4, "fv_note": "croissance plafonnée à 15 %, base contestable, historique court", "drapeaux": "cyclique,flux_atypique"} for i in range(25)], [({"ticker": "ZZ", "nom": "Zed"}, .3)], "Nouvelles", 90, True)
+ok(len(v["s"]) == 20 and v["s"][0]["d"] == -150 and v["r"][0] == ["Autres sociétés", "5"] and v["r"][2][4] == "ZZ" and v["r"][3][2] == "w", "vingt fiches au plus, surcote negative, relance touchable, retard signale")
+ok(len(json.dumps(v, ensure_ascii=False)) < 15000, "la carte pleine tient sous la limite de la porte (16 000)")
 def panne(*a, **k):
     raise SystemExit("base en panne")
 D.d1 = panne
