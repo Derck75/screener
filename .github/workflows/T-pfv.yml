@@ -1,0 +1,37 @@
+name: T P-FV VanEck
+# Quatre PDF trimestriels lus chaque samedi, avant le tri du dimanche matin. Rien n'est écrit si la date n'a pas changé.
+on:
+  schedule:
+    - cron: '17 3 * * 6'
+  workflow_dispatch:
+    inputs:
+      essai:
+        description: "Lire et contrôler sans écrire"
+        type: boolean
+        default: false
+
+concurrency:
+  group: screener-pfv
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pfv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: command -v pdftotext || (sudo apt-get update -q && sudo apt-get install -y -q poppler-utils)
+      - run: pip install -q requests
+      - env:
+          PYTHONUNBUFFERED: "1"
+          CF_ACCOUNT: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_DB: ${{ secrets.CF_D1_SCREENER_ID }}
+          CF_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          PLAFOND_ECRITURES: "70000"
+        run: python src/incr17_pfv.py ${{ inputs.essai && '--essai' || '' }}

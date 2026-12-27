@@ -39,6 +39,7 @@ node src/test_noyau.mjs                        # verdicts attendus, avant tout c
 | K sièges | `incr9_siege.py` | dimanche | `societe` : siège réel et code SIC des déposants SEC |
 | C métriques | `incr5_metriques.mjs` → `incr6_prix.py` → `incr7_valorisation.mjs` | quotidien | `metriques` |
 | C photo du mois | `incr16_photo.py` | une fois par mois, après la valorisation | `photo_mois` : cours, qualité et valorisation du jour, sociétés disparues comprises |
+| T P/FV VanEck | `incr17_pfv.py` | samedi, écrit une fois par trimestre et par fonds | `vaneck_pfv` : cours sur juste valeur daté, moat, raison des sorties (PDF MOAT, MOTI, SMOT, MOTG) |
 | B et I | `commun.archiver_retraitements` | à chaque relecture | `comptes_avant` : ancienne valeur d'un compte retraité |
 | L discord | `incr10_discord.py` | exception 17 h lun.-sam., hebdo dimanche 18 h | `notifications`, `alertes_screener` (messages envoyés par le serveur du portefeuille, iPhone ou Discord) |
 | W travaux lourds | `lourd/lourd.mjs` | quotidien + à la demande du worker | KV du worker (voir plus bas) |
