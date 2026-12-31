@@ -237,7 +237,7 @@ export async function ouvrirPorte() {
     const d = await avecReprise(() => fetch(api(`/d1/database/${ENV.CF_D1_SCREENER_ID}/query`), { method: 'POST', headers: { ...AUTH(), 'Content-Type': 'application/json' }, body: JSON.stringify({ sql: "SELECT v FROM acces_lourd WHERE k = 'porte'" }) }));
     if (!d.ok) return null;
     const v = (((await d.json()).result || [])[0] || {}).results || [], base = v[0] && String(v[0].v || '');
-    if (!/^https:\/\/[\w.-]+\.workers\.dev$/.test(base || '')) return null;
+    if (!/^https:\/\/donnees-portefeuille\.[\w-]+\.workers\.dev$/.test(base || '')) return null;
     if (ENV.GITHUB_ACTIONS) console.log('::add-mask::' + base.slice(8));
     const kv = new KVPorte(base), e = await kv.appel('/lourd/etat');
     if (!e.ok) return null;
