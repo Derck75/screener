@@ -127,7 +127,7 @@ worker (`LOURD=github`), le passage tourne en ESSAI et n'écrit aucun compte.
 | `CF_ACCOUNT_ID` | compte Cloudflare |
 | `CF_API_TOKEN` | D1 (lecture/écriture) ; pour W : Workers Scripts lecture + Workers KV écriture |
 | `CF_D1_SCREENER_ID` | base `screener` |
-| `CF_KV_ID` | espace KV du worker (W seulement) |
+| `CF_KV_ID` | espace KV du worker (W seulement, repli : W passe par la porte du serveur, identité GitHub) |
 | `SEC_UA` | User-Agent déclaré à la SEC |
 | `DISCORD_WEBHOOK` | canal de notification |
 

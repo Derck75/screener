@@ -183,6 +183,70 @@ export class KVRest {
   }
 }
 
+/* ── Accès par la porte du serveur (31/12/2026) ─────────────────────────
+   Le jeton Cloudflare de ce dépôt PUBLIC ouvrait tout l'espace KV, données
+   personnelles comprises : Cloudflare ne sait pas le limiter à certaines clés.
+   Le passage présente donc à la porte le jeton d'identité que GitHub lui signe
+   (OIDC : quelques minutes de vie, aucun secret à garder) ; la porte vérifie le
+   dépôt, la branche et le workflow, et n'ouvre que des données de sociétés.
+   L'adresse de la porte vient de la base D1, elle ne s'écrit pas ici.
+   Porte absente ou refusée : l'ancien chemin sert encore, et le bilan le dit. */
+const PUBLIC_OIDC = 'donnees-portefeuille';
+let IDENTITE = { v: null, fin: 0 };
+async function jetonIdentite(neuf) {
+  if (!neuf && IDENTITE.v && IDENTITE.fin - Date.now() > 60000) return IDENTITE.v;
+  const r = await avecReprise(() => fetch(`${ENV.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${PUBLIC_OIDC}`, { headers: { Authorization: `Bearer ${ENV.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } }));
+  if (!r.ok) throw new Error(`identité GitHub : HTTP ${r.status}`);
+  const v = (await r.json()).value, c = JSON.parse(Buffer.from(String(v).split('.')[1], 'base64url').toString());
+  if (ENV.GITHUB_ACTIONS) console.log('::add-mask::' + v);
+  IDENTITE = { v, fin: c.exp * 1000 };
+  return v;
+}
+export class KVPorte {
+  constructor(base) { this.base = base; this.refusees = 0; }
+  async appel(chemin, o = {}) {
+    let r = await avecReprise(async () => fetch(this.base + chemin, { ...o, headers: { Authorization: `Bearer ${await jetonIdentite()}` } }));
+    if (r.status === 401) r = await fetch(this.base + chemin, { ...o, headers: { Authorization: `Bearer ${await jetonIdentite(true)}` } });
+    return r;
+  }
+  cle(k, ttl) { return `/lourd/kv?k=${encodeURIComponent(k)}${ttl ? `&ttl=${Math.max(60, Math.round(ttl))}` : ''}`; }
+  /* clé hors du périmètre : absente pour la lecture, erreur pour l'écriture (perdre un résultat en silence serait pire) */
+  async get(k, t) {
+    const r = await this.appel(this.cle(k));
+    if (r.status === 404) return null;
+    if (r.status === 403) { this.refusees++; return null; }
+    if (!r.ok) throw new Error(`KV lecture HTTP ${r.status}`);
+    const v = await r.text();
+    return (typeof t === 'string' ? t : (t && t.type)) === 'json' ? JSON.parse(v) : v;
+  }
+  async put(k, v, o) {
+    const r = await this.appel(this.cle(k, o && o.expirationTtl), { method: 'PUT', body: String(v) });
+    if (r.status === 403) this.refusees++;
+    if (!r.ok) throw new Error(`KV écriture HTTP ${r.status}`);
+  }
+  async delete(k) {
+    const r = await this.appel(this.cle(k), { method: 'DELETE' });
+    if (!r.ok && r.status !== 404) throw new Error(`KV effacement HTTP ${r.status}`);
+  }
+  async list() { throw new Error('liste des clés fermée par la porte'); }
+}
+/* Rend { kv, source, delegation }, ou null si la porte ne peut pas servir. */
+export async function ouvrirPorte() {
+  if (!ENV.ACTIONS_ID_TOKEN_REQUEST_URL || !ENV.ACTIONS_ID_TOKEN_REQUEST_TOKEN || !ENV.CF_D1_SCREENER_ID) return null;
+  try {
+    const d = await avecReprise(() => fetch(api(`/d1/database/${ENV.CF_D1_SCREENER_ID}/query`), { method: 'POST', headers: { ...AUTH(), 'Content-Type': 'application/json' }, body: JSON.stringify({ sql: "SELECT v FROM acces_lourd WHERE k = 'porte'" }) }));
+    if (!d.ok) return null;
+    const v = (((await d.json()).result || [])[0] || {}).results || [], base = v[0] && String(v[0].v || '');
+    if (!/^https:\/\/[\w.-]+\.workers\.dev$/.test(base || '')) return null;
+    if (ENV.GITHUB_ACTIONS) console.log('::add-mask::' + base.slice(8));
+    const kv = new KVPorte(base), e = await kv.appel('/lourd/etat');
+    if (!e.ok) return null;
+    const source = await kv.get('coeur:code');
+    if (!estLeCoeur(source)) return null;
+    return { kv, source, delegation: !!(await e.json()).lourd };
+  } catch { return null; }
+}
+
 /* Surcouche indispensable, pas une optimisation :
    ① LECTURE DE SES PROPRES ÉCRITURES. Le KV est à cohérence différée (jusqu'à
       60 s) : relire `esef:X` juste après l'avoir écrit rendrait l'état
@@ -415,14 +479,19 @@ export async function executerLourd({ kv, source, cle, mode, delegation }) {
 /* ── Ligne de commande ─────────────────────────────────────────────────── */
 const direct = process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(process.argv[1])).href;
 if (direct) {
-  const manquants = ['CF_ACCOUNT_ID', 'CF_API_TOKEN', 'CF_KV_ID'].filter(k => !ENV[k]);
+  const manquants = ['CF_ACCOUNT_ID', 'CF_API_TOKEN'].filter(k => !ENV[k]);
   if (manquants.length) { dire('secrets absents : ' + manquants.join(', ')); process.exit(1); }
   const cle = String(ENV.CLE || '').trim();
   if (cle && !/^[0-9a-f]{16}$/.test(cle)) { dire('clé de demande invalide'); process.exit(1); }
   try {
-    const source = await telechargerWorker();
-    const delegation = cle ? true : await delegationActive();
-    const r = await executerLourd({ kv: new KVRest(), source, cle: cle || null, mode: ENV.MODE === 'planifie' ? 'planifie' : 'cron', delegation });
+    const porte = await ouvrirPorte();
+    dire(porte ? 'accès : par la porte (données de sociétés seulement)' : 'accès : ancien chemin, la porte ne répond pas');
+    if (!porte && !ENV.CF_KV_ID) throw new Error('la porte ne répond pas et CF_KV_ID est absent');
+    const source = porte ? porte.source : await telechargerWorker();
+    const delegation = cle ? true : porte ? porte.delegation : await delegationActive();
+    const kv = porte ? porte.kv : new KVRest();
+    const r = await executerLourd({ kv, source, cle: cle || null, mode: ENV.MODE === 'planifie' ? 'planifie' : 'cron', delegation });
+    if (porte && kv.refusees) dire(`clés hors du périmètre de la porte : ${kv.refusees}`);
     const b = r.bilan || {};
     const produit = (b.edgar_lots_ecrits || 0) + (b.esef_passages || 0) + (b.sa_ecrits || 0) + (b.outils_executes || 0);
     if (r.erreurs && !produit) process.exitCode = 1;
